@@ -1,0 +1,1118 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUniqueId(id) {
+      return id is string && id.size() == 12 && id.matches('^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.phone_number is string && request.auth.token.phone_number.matches('^\\+[1-9][0-9]{6,14}$'))
+      );
+    }
+
+    function isValidPhoneE164(phone) {
+      return phone is string
+        && phone.size() >= 8
+        && phone.size() <= 16
+        && phone.matches('^\\+[1-9][0-9]{6,14}$');
+    }
+
+    function isValidPhoneKey(phoneKey) {
+      return phoneKey is string
+        && phoneKey.size() >= 9
+        && phoneKey.size() <= 17
+        && phoneKey.matches('^p_[1-9][0-9]{6,14}$');
+    }
+
+    function isValidDisplayName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 50;
+    }
+
+    function isValidCommunityCategory(cat) {
+      return cat in ['neighborhood', 'sports', 'tech', 'food', 'hobbies', 'study', 'fitness', 'music', 'other'];
+    }
+
+    function isValidEventCategory(cat) {
+      return cat in [
+        'badminton',
+        'cricket',
+        'football',
+        'tennis',
+        'running',
+        'cycling',
+        'table-tennis',
+        'chess',
+        'board-games',
+        'fitness',
+        'other'
+      ];
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'uniqueId', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'uniqueId', 'displayName', 'phoneNumber', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidUniqueId(data.uniqueId)
+        && isValidDisplayName(data.displayName)
+        && (!('phoneNumber' in data) || isValidPhoneE164(data.phoneNumber))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserIdDirectoryEntry(data, uniqueId) {
+      return data.keys().hasAll(['uid', 'uniqueId', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'uniqueId', 'displayName', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidUniqueId(uniqueId)
+        && data.uniqueId == uniqueId
+        && isValidDisplayName(data.displayName)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneDirectoryEntry(data, phoneKey) {
+      return data.keys().hasAll(['uid', 'phoneNumber', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phoneNumber', 'displayName', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidPhoneE164(data.phoneNumber)
+        && isValidPhoneKey(phoneKey)
+        && ('+' + phoneKey.split('_')[1]) == data.phoneNumber
+        && isValidDisplayName(data.displayName)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContact(data, contactUid) {
+      return data.keys().hasAll(['contactUid', 'nickname', 'addedAt'])
+        && data.keys().hasOnly(['contactUid', 'uniqueId', 'phoneNumber', 'nickname', 'addedAt'])
+        && isValidId(data.contactUid)
+        && data.contactUid == contactUid
+        && data.contactUid != request.auth.uid
+        && ('uniqueId' in data || 'phoneNumber' in data)
+        && (!('uniqueId' in data) || isValidUniqueId(data.uniqueId))
+        && (!('phoneNumber' in data) || isValidPhoneE164(data.phoneNumber))
+        && isValidDisplayName(data.nickname)
+        && data.addedAt is timestamp;
+    }
+
+    function isValidJoinedRef(data, targetId) {
+      return data.keys().hasAll(['targetId', 'joinedAt'])
+        && data.keys().hasOnly(['targetId', 'joinedAt'])
+        && isValidId(data.targetId)
+        && data.targetId == targetId
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidChatThread(data, chatId) {
+      return data.keys().hasAll([
+          'participantIds',
+          'participantNames',
+          'lastMessageText',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'participantIds',
+          'participantNames',
+          'participantUniqueIds',
+          'participantPhones',
+          'lastMessageText',
+          'lastMessageSenderId',
+          'lastMessageAt',
+          'unreadCount0',
+          'unreadCount1',
+          'createdAt'
+        ])
+        && data.participantIds is list
+        && data.participantIds.size() == 2
+        && isValidId(data.participantIds[0])
+        && isValidId(data.participantIds[1])
+        && data.participantIds[0] < data.participantIds[1]
+        && chatId == (data.participantIds[0] + '_' + data.participantIds[1])
+        && request.auth.uid in data.participantIds
+        && data.participantNames is list
+        && data.participantNames.size() == 2
+        && isValidDisplayName(data.participantNames[0])
+        && isValidDisplayName(data.participantNames[1])
+        && (!('participantUniqueIds' in data) || (
+          data.participantUniqueIds is list
+          && data.participantUniqueIds.size() == 2
+          && isValidUniqueId(data.participantUniqueIds[0])
+          && isValidUniqueId(data.participantUniqueIds[1])
+        ))
+        && (!('participantPhones' in data) || (
+          data.participantPhones is list
+          && data.participantPhones.size() == 2
+          && isValidPhoneE164(data.participantPhones[0])
+          && isValidPhoneE164(data.participantPhones[1])
+        ))
+        && data.lastMessageText is string
+        && data.lastMessageText.size() <= 1000
+        && data.lastMessageSenderId is string
+        && data.lastMessageSenderId.size() <= 128
+        && (data.lastMessageSenderId == '' || isValidId(data.lastMessageSenderId))
+        && data.lastMessageAt is timestamp
+        && (!('unreadCount0' in data) || (data.unreadCount0 is int && data.unreadCount0 >= 0 && data.unreadCount0 <= 1000000))
+        && (!('unreadCount1' in data) || (data.unreadCount1 is int && data.unreadCount1 >= 0 && data.unreadCount1 <= 1000000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMediaMimeType(mime) {
+      return mime in [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'image/gif',
+        'video/mp4',
+        'video/webm',
+        'video/quicktime',
+        'application/pdf',
+        'text/plain',
+        'text/csv',
+        'text/markdown',
+        'application/json',
+        'application/rtf',
+        'application/zip',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      ];
+    }
+
+    function hasValidOptionalMediaFields(data) {
+      return (!('messageType' in data) || data.messageType in ['text', 'photo', 'video', 'document', 'sticker'])
+        && (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() >= 1 && data.stickerId.size() <= 40 && data.stickerId.matches('^[a-z0-9\\-]+$')))
+        && (!('mediaId' in data) || isValidId(data.mediaId))
+        && (!('mediaMimeType' in data) || isValidMediaMimeType(data.mediaMimeType))
+        && (!('mediaFileName' in data) || (data.mediaFileName is string && data.mediaFileName.size() >= 1 && data.mediaFileName.size() <= 120))
+        && (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 1 && data.mediaSizeBytes <= 4500000))
+        && (!('mediaWidth' in data) || (data.mediaWidth is int && data.mediaWidth >= 1 && data.mediaWidth <= 8000))
+        && (!('mediaHeight' in data) || (data.mediaHeight is int && data.mediaHeight >= 1 && data.mediaHeight <= 8000))
+        && (!('mediaDurationSec' in data) || ((data.mediaDurationSec is number) && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 300))
+        && (!('mediaChunkCount' in data) || (data.mediaChunkCount is int && data.mediaChunkCount >= 1 && data.mediaChunkCount <= 16))
+        && (!('posterDataUrl' in data) || (data.posterDataUrl is string && data.posterDataUrl.size() <= 90000));
+    }
+
+    function isValidMediaMeta(data) {
+      return data.keys().hasAll(['ownerUid', 'mimeType', 'chunkCount', 'totalBytes', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'mimeType', 'chunkCount', 'totalBytes', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidMediaMimeType(data.mimeType)
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 16
+        && data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 4500000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMediaChunk(data, chunkIndex) {
+      return chunkIndex is string
+        && chunkIndex.size() >= 1
+        && chunkIndex.size() <= 2
+        && chunkIndex.matches('^[0-9]{1,2}$')
+        && data.keys().hasAll(['index', 'data'])
+        && data.keys().hasOnly(['index', 'data'])
+        && data.index is int && data.index >= 0 && data.index <= 15
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 450000;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderId', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'senderId',
+          'text',
+          'createdAt',
+          'messageType',
+          'stickerId',
+          'mediaId',
+          'mediaMimeType',
+          'mediaFileName',
+          'mediaSizeBytes',
+          'mediaWidth',
+          'mediaHeight',
+          'mediaDurationSec',
+          'mediaChunkCount',
+          'posterDataUrl'
+        ])
+        && isValidId(data.senderId)
+        && data.senderId == request.auth.uid
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 2000
+        && hasValidOptionalMediaFields(data)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupThread(data) {
+      return data.keys().hasAll([
+          'name',
+          'description',
+          'creatorUid',
+          'adminIds',
+          'memberIds',
+          'lastMessageText',
+          'lastMessageSenderId',
+          'lastMessageSenderName',
+          'lastMessageAt',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'description',
+          'creatorUid',
+          'adminIds',
+          'memberIds',
+          'lastMessageText',
+          'lastMessageSenderId',
+          'lastMessageSenderName',
+          'lastMessageAt',
+          'createdAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.description is string && data.description.size() <= 240
+        && isValidId(data.creatorUid)
+        && data.adminIds is list && data.adminIds.size() >= 1 && data.adminIds.size() <= 10
+        && data.adminIds[0] is string && isValidId(data.adminIds[0])
+        && data.creatorUid in data.adminIds
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 50
+        && data.memberIds[0] is string && isValidId(data.memberIds[0])
+        && data.creatorUid in data.memberIds
+        && data.lastMessageText is string && data.lastMessageText.size() <= 1000
+        && data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128
+        && (data.lastMessageSenderId == '' || isValidId(data.lastMessageSenderId))
+        && data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 50
+        && data.lastMessageAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'uniqueId', 'role', 'joinedAt'])
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && isValidDisplayName(data.displayName)
+        && (!('uniqueId' in data) || isValidUniqueId(data.uniqueId))
+        && data.role in ['admin', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidGroupMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'senderId',
+          'senderName',
+          'text',
+          'createdAt',
+          'messageType',
+          'stickerId',
+          'mediaId',
+          'mediaMimeType',
+          'mediaFileName',
+          'mediaSizeBytes',
+          'mediaWidth',
+          'mediaHeight',
+          'mediaDurationSec',
+          'mediaChunkCount',
+          'posterDataUrl'
+        ])
+        && isValidId(data.senderId)
+        && data.senderId == request.auth.uid
+        && isValidDisplayName(data.senderName)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && hasValidOptionalMediaFields(data)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunity(data) {
+      return data.keys().hasAll([
+          'name',
+          'description',
+          'location',
+          'category',
+          'keywords',
+          'isPublic',
+          'creatorUid',
+          'creatorName',
+          'memberCount',
+          'lastPostText',
+          'lastPostAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'description',
+          'location',
+          'category',
+          'keywords',
+          'isPublic',
+          'creatorUid',
+          'creatorName',
+          'memberCount',
+          'lastPostText',
+          'lastPostAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.description is string && data.description.size() <= 300
+        && data.location is string && data.location.size() <= 80
+        && isValidCommunityCategory(data.category)
+        && data.keywords is list && data.keywords.size() <= 8
+        && (data.keywords.size() == 0 || (data.keywords[0] is string && data.keywords[0].size() >= 1 && data.keywords[0].size() <= 24))
+        && data.isPublic is bool
+        && isValidId(data.creatorUid)
+        && isValidDisplayName(data.creatorName)
+        && data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 1000000
+        && data.lastPostText is string && data.lastPostText.size() <= 1000
+        && data.lastPostAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'uniqueId', 'role', 'joinedAt'])
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && isValidDisplayName(data.displayName)
+        && (!('uniqueId' in data) || isValidUniqueId(data.uniqueId))
+        && data.role in ['admin', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidCommunityPost(data) {
+      return data.keys().hasAll(['authorUid', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['authorUid', 'authorName', 'text', 'createdAt'])
+        && isValidId(data.authorUid)
+        && data.authorUid == request.auth.uid
+        && isValidDisplayName(data.authorName)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLocalEvent(data) {
+      return data.keys().hasAll([
+          'title',
+          'category',
+          'note',
+          'location',
+          'eventDate',
+          'eventTime',
+          'maxPlayers',
+          'participantCount',
+          'hostUid',
+          'hostName',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title',
+          'category',
+          'note',
+          'location',
+          'eventDate',
+          'eventTime',
+          'maxPlayers',
+          'participantCount',
+          'hostUid',
+          'hostName',
+          'hostUniqueId',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && isValidEventCategory(data.category)
+        && data.note is string && data.note.size() <= 400
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 120
+        && data.eventDate is string && data.eventDate.size() == 10 && data.eventDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.eventTime is string && data.eventTime.size() == 5 && data.eventTime.matches('^\\d{2}:\\d{2}$')
+        && data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 100
+        && data.participantCount is int && data.participantCount >= 1 && data.participantCount <= data.maxPlayers
+        && isValidId(data.hostUid)
+        && isValidDisplayName(data.hostName)
+        && (!('hostUniqueId' in data) || isValidUniqueId(data.hostUniqueId))
+        && data.status in ['open', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEventAttendee(data, attendeeUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'uniqueId', 'role', 'joinedAt'])
+        && isValidId(data.uid)
+        && data.uid == attendeeUid
+        && isValidDisplayName(data.displayName)
+        && (!('uniqueId' in data) || isValidUniqueId(data.uniqueId))
+        && data.role in ['host', 'player']
+        && data.joinedAt is timestamp;
+    }
+
+    // 1. Private User Profile, Personal Contacts, & Joined Indexes
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId))
+        && getAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId)).data.uid == request.auth.uid;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update display name (uniqueId immutable once assigned)
+          (
+            'uniqueId' in existing()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            && incoming().uniqueId == existing().uniqueId
+            && (!('phoneNumber' in existing()) || incoming().phoneNumber == existing().phoneNumber)
+          ) ||
+          // Action: Backfill uniqueId for legacy accounts without one
+          (
+            !('uniqueId' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uniqueId', 'updatedAt'])
+            && (!('phoneNumber' in existing()) || incoming().phoneNumber == existing().phoneNumber)
+            && existsAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId))
+            && getAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId)).data.uid == request.auth.uid
+          )
+        );
+      allow delete: if false;
+
+      match /contacts/{contactUid} {
+        allow get: if isValidId(userId) && isValidId(contactUid) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(contactUid)
+          && isOwner(userId)
+          && isValidContact(incoming(), contactUid)
+          && incoming().addedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(contactUid));
+        allow update: if isValidId(userId)
+          && isValidId(contactUid)
+          && isOwner(userId)
+          && isValidContact(incoming(), contactUid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'uniqueId'])
+          && incoming().contactUid == existing().contactUid
+          && (!('uniqueId' in existing()) || incoming().uniqueId == existing().uniqueId)
+          && (!('phoneNumber' in existing()) || incoming().phoneNumber == existing().phoneNumber)
+          && incoming().addedAt == existing().addedAt;
+        allow delete: if isValidId(userId) && isValidId(contactUid) && isOwner(userId);
+      }
+
+      match /joinedCommunities/{communityId} {
+        allow get: if isValidId(userId) && isValidId(communityId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(communityId)
+          && isOwner(userId)
+          && isValidJoinedRef(incoming(), communityId)
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/communities/$(communityId)/members/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(communityId) && isOwner(userId);
+      }
+
+      match /joinedEvents/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(eventId)
+          && isOwner(userId)
+          && isValidJoinedRef(incoming(), eventId)
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+      }
+    }
+
+    // 2. Exact-Match Unique User ID Directory (No list scraping)
+    match /userIdDirectory/{uniqueId} {
+      allow get: if isValidUniqueId(uniqueId) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidUniqueId(uniqueId)
+        && isVerifiedUser()
+        && isValidUserIdDirectoryEntry(incoming(), uniqueId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidUniqueId(uniqueId)
+        && isVerifiedUser()
+        && existing().uid == request.auth.uid
+        && isValidUserIdDirectoryEntry(incoming(), uniqueId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().uniqueId == existing().uniqueId
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 3. Legacy Exact-Match Phone Directory (Retained for backward compatibility)
+    match /phoneDirectory/{phoneKey} {
+      allow get: if isValidPhoneKey(phoneKey) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidPhoneKey(phoneKey)
+        && isVerifiedUser()
+        && isValidPhoneDirectoryEntry(incoming(), phoneKey)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidPhoneKey(phoneKey)
+        && isVerifiedUser()
+        && existing().uid == request.auth.uid
+        && isValidPhoneDirectoryEntry(incoming(), phoneKey)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().phoneNumber == existing().phoneNumber
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 4. Canonical 1-on-1 Chats & Messages
+    match /chats/{chatId} {
+      allow get: if isValidId(chatId)
+        && isVerifiedUser()
+        && (
+          (resource == null && chatId.split('_').size() == 2 && (chatId.split('_')[0] == request.auth.uid || chatId.split('_')[1] == request.auth.uid)) ||
+          (resource != null && request.auth.uid in existing().participantIds)
+        );
+      allow list: if isVerifiedUser()
+        && request.auth.uid in resource.data.participantIds;
+      allow create: if isValidId(chatId)
+        && isVerifiedUser()
+        && isValidChatThread(incoming(), chatId)
+        && (
+          (incoming().lastMessageSenderId == ''
+            && (!('unreadCount0' in incoming()) || incoming().unreadCount0 == 0)
+            && (!('unreadCount1' in incoming()) || incoming().unreadCount1 == 0)) ||
+          (incoming().lastMessageSenderId == request.auth.uid && (
+            (!('unreadCount0' in incoming()) && !('unreadCount1' in incoming())) ||
+            (request.auth.uid == incoming().participantIds[0] && incoming().unreadCount0 == 0 && incoming().unreadCount1 == 1) ||
+            (request.auth.uid == incoming().participantIds[1] && incoming().unreadCount1 == 0 && incoming().unreadCount0 == 1)
+          ))
+        )
+        && incoming().createdAt == request.time
+        && incoming().lastMessageAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().participantIds[0]))
+        && exists(/databases/$(database)/documents/users/$(incoming().participantIds[1]));
+      allow update: if isValidId(chatId)
+        && isVerifiedUser()
+        && request.auth.uid in existing().participantIds
+        && isValidChatThread(incoming(), chatId)
+        && incoming().participantIds == existing().participantIds
+        && incoming().participantNames == existing().participantNames
+        && (!('participantUniqueIds' in existing()) || incoming().participantUniqueIds == existing().participantUniqueIds)
+        && (!('participantPhones' in existing()) || incoming().participantPhones == existing().participantPhones)
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action: Send message and increment recipient unread count
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'unreadCount0', 'unreadCount1'])
+            && incoming().lastMessageSenderId == request.auth.uid
+            && incoming().lastMessageAt == request.time
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt'])) ||
+              (request.auth.uid == existing().participantIds[0]
+                && incoming().unreadCount0 == 0
+                && incoming().unreadCount1 == (('unreadCount1' in existing() ? existing().unreadCount1 : 0) + 1)) ||
+              (request.auth.uid == existing().participantIds[1]
+                && incoming().unreadCount1 == 0
+                && incoming().unreadCount0 == (('unreadCount0' in existing() ? existing().unreadCount0 : 0) + 1))
+            )
+          ) ||
+          // Action: Mark own unread count as read (0)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['unreadCount0', 'unreadCount1'])
+            && incoming().lastMessageText == existing().lastMessageText
+            && incoming().lastMessageSenderId == existing().lastMessageSenderId
+            && incoming().lastMessageAt == existing().lastMessageAt
+            && (
+              (request.auth.uid == existing().participantIds[0]
+                && incoming().unreadCount0 == 0
+                && incoming().unreadCount1 == ('unreadCount1' in existing() ? existing().unreadCount1 : 0)) ||
+              (request.auth.uid == existing().participantIds[1]
+                && incoming().unreadCount1 == 0
+                && incoming().unreadCount0 == ('unreadCount0' in existing() ? existing().unreadCount0 : 0))
+            )
+          )
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow list: if isValidId(chatId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow create: if isValidId(chatId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && isValidChatMessage(incoming())
+          && incoming().createdAt == request.time
+          && (
+            (exists(/databases/$(database)/documents/chats/$(chatId))
+              && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds) ||
+            (existsAfter(/databases/$(database)/documents/chats/$(chatId))
+              && request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participantIds)
+          );
+        allow update, delete: if false;
+      }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(chatId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow list: if false;
+        allow create: if isValidId(chatId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && isValidMediaMeta(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow update, delete: if false;
+
+        match /chunks/{chunkIndex} {
+          allow get: if isValidId(chatId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/chats/$(chatId))
+            && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+          allow list: if isValidId(chatId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/chats/$(chatId))
+            && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+          allow create: if isValidId(chatId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && isValidMediaChunk(incoming(), chunkIndex)
+            && exists(/databases/$(database)/documents/chats/$(chatId))
+            && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+            && (
+              (exists(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId))
+                && get(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId)).data.ownerUid == request.auth.uid) ||
+              (existsAfter(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId))
+                && getAfter(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId)).data.ownerUid == request.auth.uid)
+            );
+          allow update, delete: if false;
+        }
+      }
+    }
+
+    // 5. Group Chats (Up to 50 members)
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId)
+        && isVerifiedUser()
+        && resource != null
+        && request.auth.uid in existing().memberIds;
+      allow list: if isVerifiedUser()
+        && request.auth.uid in resource.data.memberIds;
+      allow create: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidGroupThread(incoming())
+        && incoming().creatorUid == request.auth.uid
+        && request.auth.uid in incoming().adminIds
+        && request.auth.uid in incoming().memberIds
+        && incoming().lastMessageSenderId == ''
+        && incoming().lastMessageSenderName == ''
+        && incoming().createdAt == request.time
+        && incoming().lastMessageAt == request.time
+        && existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+      allow update: if isValidId(groupId)
+        && isVerifiedUser()
+        && request.auth.uid in existing().memberIds
+        && isValidGroupThread(incoming())
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().adminIds == existing().adminIds
+        && (
+          // Action: Send message preview update
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt'])
+            && incoming().lastMessageSenderId == request.auth.uid
+            && incoming().lastMessageAt == request.time
+          ) ||
+          // Action: Admin edit group info
+          (
+            request.auth.uid in existing().adminIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description'])
+          ) ||
+          // Action: Admin add or remove member (creator remains member)
+          (
+            request.auth.uid in existing().adminIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds'])
+            && existing().creatorUid in incoming().memberIds
+          ) ||
+          // Action: Non-creator member leaves group
+          (
+            request.auth.uid != existing().creatorUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds'])
+            && !(request.auth.uid in incoming().memberIds)
+            && incoming().memberIds.size() == existing().memberIds.size() - 1
+            && incoming().memberIds.hasOnly(existing().memberIds)
+          )
+        );
+      allow delete: if false;
+
+      match /members/{memberUid} {
+        allow get: if isValidId(groupId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow list: if isValidId(groupId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow create: if isValidId(groupId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && isValidGroupMember(incoming(), memberUid)
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.adminIds
+          && memberUid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && (
+            (memberUid == request.auth.uid && incoming().role == 'admin') ||
+            (memberUid != request.auth.uid && incoming().role == 'member')
+          );
+        allow update: if false;
+        allow delete: if isValidId(groupId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && memberUid != get(/databases/$(database)/documents/groups/$(groupId)).data.creatorUid
+          && (
+            memberUid == request.auth.uid ||
+            request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.adminIds
+          )
+          && !(memberUid in getAfter(/databases/$(database)/documents/groups/$(groupId)).data.memberIds);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(groupId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow list: if isValidId(groupId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow create: if isValidId(groupId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && isValidGroupMessage(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow update, delete: if false;
+      }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(groupId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow list: if false;
+        allow create: if isValidId(groupId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && isValidMediaMeta(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        allow update, delete: if false;
+
+        match /chunks/{chunkIndex} {
+          allow get: if isValidId(groupId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/groups/$(groupId))
+            && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+          allow list: if isValidId(groupId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/groups/$(groupId))
+            && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+          allow create: if isValidId(groupId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && isValidMediaChunk(incoming(), chunkIndex)
+            && exists(/databases/$(database)/documents/groups/$(groupId))
+            && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+            && (
+              (exists(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId))
+                && get(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId)).data.ownerUid == request.auth.uid) ||
+              (existsAfter(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId))
+                && getAfter(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId)).data.ownerUid == request.auth.uid)
+            );
+          allow update, delete: if false;
+        }
+      }
+    }
+
+    // 6. Local Communities (Public Broadcast Channels)
+    match /communities/{communityId} {
+      allow get: if isValidId(communityId)
+        && isVerifiedUser()
+        && resource != null
+        && existing().isPublic == true;
+      allow list: if isVerifiedUser()
+        && resource.data.isPublic == true;
+      allow create: if isValidId(communityId)
+        && isVerifiedUser()
+        && isValidCommunity(incoming())
+        && incoming().isPublic == true
+        && incoming().creatorUid == request.auth.uid
+        && incoming().memberCount == 1
+        && incoming().lastPostText == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastPostAt == request.time
+        && existsAfter(/databases/$(database)/documents/communities/$(communityId)/members/$(request.auth.uid));
+      allow update: if isValidId(communityId)
+        && isVerifiedUser()
+        && isValidCommunity(incoming())
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().isPublic == existing().isPublic
+        && (
+          // Action: Creator edits channel metadata
+          (
+            request.auth.uid == existing().creatorUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'location', 'category', 'keywords', 'updatedAt'])
+            && incoming().updatedAt == request.time
+          ) ||
+          // Action: Creator publishes a broadcast post preview
+          (
+            request.auth.uid == existing().creatorUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastPostText', 'lastPostAt', 'updatedAt'])
+            && incoming().lastPostAt == request.time
+            && incoming().updatedAt == request.time
+          ) ||
+          // Action: Verified user joins community (atomic member doc creation)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberCount'])
+            && incoming().memberCount == existing().memberCount + 1
+            && !exists(/databases/$(database)/documents/communities/$(communityId)/members/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/communities/$(communityId)/members/$(request.auth.uid))
+          ) ||
+          // Action: Non-creator member leaves community (atomic member doc deletion)
+          (
+            request.auth.uid != existing().creatorUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount'])
+            && incoming().memberCount == existing().memberCount - 1
+            && exists(/databases/$(database)/documents/communities/$(communityId)/members/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/communities/$(communityId)/members/$(request.auth.uid))
+          )
+        );
+      allow delete: if false;
+
+      match /members/{memberUid} {
+        allow get: if isValidId(communityId) && isValidId(memberUid) && isVerifiedUser();
+        allow list: if isValidId(communityId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.isPublic == true;
+        allow create: if isValidId(communityId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && memberUid == request.auth.uid
+          && isValidCommunityMember(incoming(), memberUid)
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/communities/$(communityId))
+          && (
+            (getAfter(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid == request.auth.uid
+              && incoming().role == 'admin') ||
+            (getAfter(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid != request.auth.uid
+              && incoming().role == 'member'
+              && getAfter(/databases/$(database)/documents/communities/$(communityId)).data.memberCount
+                == get(/databases/$(database)/documents/communities/$(communityId)).data.memberCount + 1)
+          );
+        allow update: if false;
+        allow delete: if isValidId(communityId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && memberUid == request.auth.uid
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid != request.auth.uid
+          && getAfter(/databases/$(database)/documents/communities/$(communityId)).data.memberCount
+            == get(/databases/$(database)/documents/communities/$(communityId)).data.memberCount - 1;
+      }
+
+      match /posts/{postId} {
+        allow get: if isValidId(communityId)
+          && isValidId(postId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.isPublic == true;
+        allow list: if isValidId(communityId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.isPublic == true;
+        allow create: if isValidId(communityId)
+          && isValidId(postId)
+          && isVerifiedUser()
+          && isValidCommunityPost(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(communityId)
+          && isValidId(postId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid == request.auth.uid;
+      }
+    }
+
+    // 7. Playo-Style Category Events
+    match /events/{eventId} {
+      allow get: if isValidId(eventId)
+        && isVerifiedUser()
+        && resource != null
+        && (existing().status == 'open' || existing().hostUid == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (resource.data.status == 'open' || resource.data.hostUid == request.auth.uid);
+      allow create: if isValidId(eventId)
+        && isVerifiedUser()
+        && isValidLocalEvent(incoming())
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().participantCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid));
+      allow update: if isValidId(eventId)
+        && isVerifiedUser()
+        && existing().status == 'open'
+        && isValidLocalEvent(incoming())
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Join open event (atomic attendee create)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt'])
+            && incoming().participantCount == existing().participantCount + 1
+            && incoming().participantCount <= existing().maxPlayers
+            && !exists(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
+          ) ||
+          // Action: Non-host leaves open event (atomic attendee delete)
+          (
+            request.auth.uid != existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt'])
+            && incoming().participantCount == existing().participantCount - 1
+            && exists(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
+          ) ||
+          // Action: Host edits event details
+          (
+            request.auth.uid == existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'note', 'location', 'eventDate', 'eventTime', 'maxPlayers', 'updatedAt'])
+            && incoming().maxPlayers >= existing().participantCount
+          ) ||
+          // Action: Host cancels event (terminal state)
+          (
+            request.auth.uid == existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && incoming().status == 'cancelled'
+          )
+        );
+      allow delete: if false;
+
+      match /attendees/{attendeeUid} {
+        allow get: if isValidId(eventId)
+          && isValidId(attendeeUid)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/events/$(eventId))
+          && (
+            get(/databases/$(database)/documents/events/$(eventId)).data.status == 'open' ||
+            get(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
+          );
+        allow list: if isValidId(eventId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/events/$(eventId))
+          && (
+            get(/databases/$(database)/documents/events/$(eventId)).data.status == 'open' ||
+            get(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
+          );
+        allow create: if isValidId(eventId)
+          && isValidId(attendeeUid)
+          && isVerifiedUser()
+          && attendeeUid == request.auth.uid
+          && isValidEventAttendee(incoming(), attendeeUid)
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/events/$(eventId))
+          && getAfter(/databases/$(database)/documents/events/$(eventId)).data.status == 'open'
+          && (
+            (getAfter(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
+              && incoming().role == 'host') ||
+            (getAfter(/databases/$(database)/documents/events/$(eventId)).data.hostUid != request.auth.uid
+              && incoming().role == 'player'
+              && getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantCount
+                == get(/databases/$(database)/documents/events/$(eventId)).data.participantCount + 1)
+          );
+        allow update: if false;
+        allow delete: if isValidId(eventId)
+          && isValidId(attendeeUid)
+          && isVerifiedUser()
+          && attendeeUid == request.auth.uid
+          && exists(/databases/$(database)/documents/events/$(eventId))
+          && get(/databases/$(database)/documents/events/$(eventId)).data.status == 'open'
+          && get(/databases/$(database)/documents/events/$(eventId)).data.hostUid != request.auth.uid
+          && getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantCount
+            == get(/databases/$(database)/documents/events/$(eventId)).data.participantCount - 1;
+      }
+    }
+  }
+}

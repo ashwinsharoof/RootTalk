@@ -1,0 +1,1007 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile created after Gmail / Google Sign-In with an assigned unique RootTalk ID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uniqueId": {
+          "type": "string",
+          "description": "Unique shareable RootTalk user ID (format: RT-XXXX-XXXX).",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown to contacts.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Legacy optional mobile phone number in E.164 format.",
+          "minLength": 8,
+          "maxLength": 16,
+          "pattern": "^\\+[1-9]\\d{6,14}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "uniqueId", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserIdDirectoryEntry": {
+      "title": "UserIdDirectoryEntry",
+      "description": "Exact-match unique ID lookup directory keyed by RT-XXXX-XXXX (no list queries permitted).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uniqueId": {
+          "type": "string",
+          "description": "Unique RootTalk user ID matching the document key.",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name returned on exact unique ID lookup.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last directory update."
+        }
+      },
+      "required": ["uid", "uniqueId", "displayName", "updatedAt"]
+    },
+    "PhoneDirectoryEntry": {
+      "title": "PhoneDirectoryEntry",
+      "description": "Legacy exact-match phone number index retained for backward compatibility.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "E.164 phone number.",
+          "minLength": 8,
+          "maxLength": 16,
+          "pattern": "^\\+[1-9]\\d{6,14}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last directory update."
+        }
+      },
+      "required": ["uid", "phoneNumber", "displayName", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "A user's saved contact resolved from an exact unique ID lookup.",
+      "type": "object",
+      "properties": {
+        "contactUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the contact.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uniqueId": {
+          "type": "string",
+          "description": "Contact unique RootTalk ID (RT-XXXX-XXXX).",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Legacy optional mobile number in E.164 format.",
+          "minLength": 8,
+          "maxLength": 16,
+          "pattern": "^\\+[1-9]\\d{6,14}$"
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Display name or custom nickname for this contact.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the contact was added."
+        }
+      },
+      "required": ["contactUid", "nickname", "addedAt"]
+    },
+    "JoinedRef": {
+      "title": "JoinedRef",
+      "description": "Lightweight per-user membership index entry for joined communities or events.",
+      "type": "object",
+      "properties": {
+        "targetId": {
+          "type": "string",
+          "description": "ID of the joined community or event document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user joined."
+        }
+      },
+      "required": ["targetId", "joinedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Canonical 1-on-1 conversation room keyed by sorted participant UIDs (uid1_uid2).",
+      "type": "object",
+      "properties": {
+        "participantIds": {
+          "type": "array",
+          "description": "Sorted 2-element list of participant UIDs."
+        },
+        "participantNames": {
+          "type": "array",
+          "description": "2-element list of participant display names aligned with participantIds."
+        },
+        "participantUniqueIds": {
+          "type": "array",
+          "description": "2-element list of participant unique RootTalk IDs aligned with participantIds."
+        },
+        "participantPhones": {
+          "type": "array",
+          "description": "Legacy optional 2-element list of participant E.164 phone numbers."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview of the most recent message.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "description": "UID of the sender of the most recent message (or empty string if none).",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest activity."
+        },
+        "unreadCount0": {
+          "type": "integer",
+          "description": "Unread message count for participantIds[0]."
+        },
+        "unreadCount1": {
+          "type": "integer",
+          "description": "Unread message count for participantIds[1]."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the conversation was created."
+        }
+      },
+      "required": [
+        "participantIds",
+        "participantNames",
+        "lastMessageText",
+        "lastMessageSenderId",
+        "lastMessageAt",
+        "createdAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual text message inside a 1-on-1 chat thread.",
+      "type": "object",
+      "properties": {
+        "senderId": {
+          "type": "string",
+          "description": "UID of the participant who sent this message.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text or media preview caption.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "photo", "video", "document", "sticker"],
+          "description": "Optional message kind (defaults to text)."
+        },
+        "stickerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "Built-in sticker identifier."
+        },
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Reference to media doc under parent media subcollection."
+        },
+        "mediaMimeType": {
+          "type": "string",
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "video/mp4",
+            "video/webm",
+            "video/quicktime",
+            "application/pdf",
+            "text/plain",
+            "text/csv",
+            "text/markdown",
+            "application/json",
+            "application/rtf",
+            "application/zip",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          ],
+          "description": "MIME type of the attached photo, video, or document."
+        },
+        "mediaFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Original sanitized file name."
+        },
+        "mediaSizeBytes": {
+          "type": "integer",
+          "description": "Encoded byte size (1-4500000)."
+        },
+        "mediaWidth": {
+          "type": "integer",
+          "description": "Media pixel width."
+        },
+        "mediaHeight": {
+          "type": "integer",
+          "description": "Media pixel height."
+        },
+        "mediaDurationSec": {
+          "type": "number",
+          "description": "Video duration in seconds."
+        },
+        "mediaChunkCount": {
+          "type": "integer",
+          "description": "Number of base64 chunks (1-16)."
+        },
+        "posterDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 90000,
+          "description": "Small JPEG thumbnail data URL for video preview."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": ["senderId", "text", "createdAt"]
+    },
+    "GroupThread": {
+      "title": "GroupThread",
+      "description": "Multi-member group chat room supporting up to 50 participants.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Group display name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Short group description.",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "creatorUid": {
+          "type": "string",
+          "description": "UID of the user who created the group.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "adminIds": {
+          "type": "array",
+          "description": "Bounded list (1-10) of group admin UIDs."
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "Bounded list (1-50) of group member UIDs."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview of the most recent group message.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "description": "UID of the last message sender (empty if none).",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "lastMessageSenderName": {
+          "type": "string",
+          "description": "Display name of the last message sender (empty if none).",
+          "minLength": 0,
+          "maxLength": 50
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest group message or creation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the group was created."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "creatorUid",
+        "adminIds",
+        "memberIds",
+        "lastMessageText",
+        "lastMessageSenderId",
+        "lastMessageSenderName",
+        "lastMessageAt",
+        "createdAt"
+      ]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Member metadata inside a group chat.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Member Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Member display name.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "uniqueId": {
+          "type": "string",
+          "description": "Optional unique RootTalk ID (RT-XXXX-XXXX).",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Role inside the group."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member joined."
+        }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Individual message inside a group chat.",
+      "type": "object",
+      "properties": {
+        "senderId": {
+          "type": "string",
+          "description": "UID of the sender.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name at send time.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text or media preview caption.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "photo", "video", "document", "sticker"],
+          "description": "Optional message kind (defaults to text)."
+        },
+        "stickerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "Built-in sticker identifier."
+        },
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Reference to media doc under parent media subcollection."
+        },
+        "mediaMimeType": {
+          "type": "string",
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "video/mp4",
+            "video/webm",
+            "video/quicktime",
+            "application/pdf",
+            "text/plain",
+            "text/csv",
+            "text/markdown",
+            "application/json",
+            "application/rtf",
+            "application/zip",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          ],
+          "description": "MIME type of the attached photo, video, or document."
+        },
+        "mediaFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Original sanitized file name."
+        },
+        "mediaSizeBytes": {
+          "type": "integer",
+          "description": "Encoded byte size (1-4500000)."
+        },
+        "mediaWidth": {
+          "type": "integer",
+          "description": "Media pixel width."
+        },
+        "mediaHeight": {
+          "type": "integer",
+          "description": "Media pixel height."
+        },
+        "mediaDurationSec": {
+          "type": "number",
+          "description": "Video duration in seconds."
+        },
+        "mediaChunkCount": {
+          "type": "integer",
+          "description": "Number of base64 chunks (1-16)."
+        },
+        "posterDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 90000,
+          "description": "Small JPEG thumbnail data URL for video preview."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sent."
+        }
+      },
+      "required": ["senderId", "senderName", "text", "createdAt"]
+    },
+    "ChatMediaMeta": {
+      "title": "ChatMediaMeta",
+      "description": "Metadata document for a photo or video shared inside a chat or group.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "video/mp4",
+            "video/webm",
+            "video/quicktime",
+            "application/pdf",
+            "text/plain",
+            "text/csv",
+            "text/markdown",
+            "application/json",
+            "application/rtf",
+            "application/zip",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          ]
+        },
+        "chunkCount": { "type": "integer" },
+        "totalBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "mimeType", "chunkCount", "totalBytes", "createdAt"]
+    },
+    "ChatMediaChunk": {
+      "title": "ChatMediaChunk",
+      "description": "Bounded base64 chunk of a chat photo or video (max 450KB string).",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 450000 }
+      },
+      "required": ["index", "data"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "Public discoverable local community / broadcast channel (WhatsApp Channels style).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Community channel name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Short channel description.",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "location": {
+          "type": "string",
+          "description": "Neighborhood or city label.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["neighborhood", "sports", "tech", "food", "hobbies", "study", "fitness", "music", "other"],
+          "description": "Primary community topic."
+        },
+        "keywords": {
+          "type": "array",
+          "description": "Bounded list (0-8) of lowercase searchable keyword tokens."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the community is publicly discoverable."
+        },
+        "creatorUid": {
+          "type": "string",
+          "description": "UID of the channel creator/admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "description": "Display name of the channel creator.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "memberCount": {
+          "type": "integer",
+          "description": "Total joined members including creator."
+        },
+        "lastPostText": {
+          "type": "string",
+          "description": "Latest broadcast post preview.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "lastPostAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest broadcast post."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the community was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last metadata update."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "location",
+        "category",
+        "keywords",
+        "isPublic",
+        "creatorUid",
+        "creatorName",
+        "memberCount",
+        "lastPostText",
+        "lastPostAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityMember": {
+      "title": "CommunityMember",
+      "description": "Follower/member record inside a community channel.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Member UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Member display name.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "uniqueId": {
+          "type": "string",
+          "description": "Optional unique RootTalk ID (RT-XXXX-XXXX).",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Role inside the community."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member joined."
+        }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Broadcast announcement post authored by a community channel admin.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "description": "UID of the posting channel admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of the channel admin.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "text": {
+          "type": "string",
+          "description": "Announcement post body.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when published."
+        }
+      },
+      "required": ["authorUid", "authorName", "text", "createdAt"]
+    },
+    "LocalEvent": {
+      "title": "LocalEvent",
+      "description": "Playo-style category activity meetup where players can browse and join.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Event headline.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "badminton",
+            "cricket",
+            "football",
+            "tennis",
+            "running",
+            "cycling",
+            "table-tennis",
+            "chess",
+            "board-games",
+            "fitness",
+            "other"
+          ],
+          "description": "Activity category."
+        },
+        "note": {
+          "type": "string",
+          "description": "Details about skill level, courts, equipment, or plan.",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "location": {
+          "type": "string",
+          "description": "Venue name or neighborhood location.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "eventDate": {
+          "type": "string",
+          "description": "Scheduled date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "eventTime": {
+          "type": "string",
+          "description": "Scheduled start time in HH:mm format.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Maximum total attendees including host (2-100)."
+        },
+        "participantCount": {
+          "type": "integer",
+          "description": "Current attendee count including host (1-maxPlayers)."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "UID of the event host.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of the host.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "hostUniqueId": {
+          "type": "string",
+          "description": "Optional unique RootTalk ID of the host.",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "cancelled"],
+          "description": "Event lifecycle state (cancelled is terminal)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "title",
+        "category",
+        "note",
+        "location",
+        "eventDate",
+        "eventTime",
+        "maxPlayers",
+        "participantCount",
+        "hostUid",
+        "hostName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EventAttendee": {
+      "title": "EventAttendee",
+      "description": "Player joined to a local event.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Attendee Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Attendee display name.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "uniqueId": {
+          "type": "string",
+          "description": "Optional unique RootTalk ID of the attendee.",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "player"],
+          "description": "Whether this attendee is the event host or a joined player."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when they joined."
+        }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile document owned strictly by userId."
+    },
+    "/userIdDirectory/{uniqueId}": {
+      "schema": { "$ref": "#/entities/UserIdDirectoryEntry" },
+      "description": "Exact-match unique RootTalk ID lookup directory (no list queries permitted)."
+    },
+    "/phoneDirectory/{phoneKey}": {
+      "schema": { "$ref": "#/entities/PhoneDirectoryEntry" },
+      "description": "Legacy exact-match phone lookup directory retained for compatibility."
+    },
+    "/users/{userId}/contacts/{contactUid}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Personal saved contacts subcollection owned strictly by userId."
+    },
+    "/users/{userId}/joinedCommunities/{communityId}": {
+      "schema": { "$ref": "#/entities/JoinedRef" },
+      "description": "Per-user index of joined community channel IDs."
+    },
+    "/users/{userId}/joinedEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/JoinedRef" },
+      "description": "Per-user index of joined event IDs."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Canonical 1-on-1 chat metadata readable/writable only by the two participants."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered message subcollection gated on parent chat participant membership."
+    },
+    "/chats/{chatId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ChatMediaMeta" },
+      "description": "Photo/video metadata scoped strictly to the two chat participants."
+    },
+    "/chats/{chatId}/media/{mediaId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Ordered base64 media chunks scoped strictly to the two chat participants."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupThread" },
+      "description": "Group chat metadata readable by group members and managed by group admins."
+    },
+    "/groups/{groupId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Member directory inside a group chat gated on parent group membership."
+    },
+    "/groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Group chat messages gated on parent group membership."
+    },
+    "/groups/{groupId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ChatMediaMeta" },
+      "description": "Photo/video metadata scoped strictly to group members."
+    },
+    "/groups/{groupId}/media/{mediaId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Ordered base64 media chunks scoped strictly to group members."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "Public discoverable local community channels."
+    },
+    "/communities/{communityId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CommunityMember" },
+      "description": "Members following a community channel."
+    },
+    "/communities/{communityId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Broadcast announcement posts published by the community creator."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/LocalEvent" },
+      "description": "Playo-style category events readable by verified users."
+    },
+    "/events/{eventId}/attendees/{attendeeUid}": {
+      "schema": { "$ref": "#/entities/EventAttendee" },
+      "description": "Live attendee roster for an event."
+    }
+  }
+}

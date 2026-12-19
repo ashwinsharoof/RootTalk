@@ -1,0 +1,6 @@
+{
+  "name": "PulseLine",
+  "description": "Minimal dark OLED 1-on-1 chat app with Firebase Phone OTP registration, phone-number contact lookup, and Kotlin Android starter code.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
