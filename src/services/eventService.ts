@@ -9,6 +9,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { EventCategory, LocalEvent, UserProfile } from '../types/chat';
 import {
+  EVENT_CITY_MAX_LEN,
   EVENT_DATE_REGEX,
   EVENT_LOCATION_MAX_LEN,
   EVENT_MAX_PLAYERS,
@@ -16,14 +17,20 @@ import {
   EVENT_NOTE_MAX_LEN,
   EVENT_TIME_REGEX,
   EVENT_TITLE_MAX_LEN,
+  normalizeAndValidateMapUrl,
 } from '../utils/social';
 import { DISPLAY_NAME_MAX_LEN, isValidUniqueId } from '../utils/userId';
+import { buildGoogleMapsExternalUrl } from './locationService';
 
 export interface CreateEventInput {
   title: string;
   category: EventCategory;
   note: string;
   location: string;
+  city: string;
+  mapUrl?: string;
+  lat?: number;
+  lng?: number;
   eventDate: string;
   eventTime: string;
   maxPlayers: number;
@@ -36,6 +43,10 @@ export async function createLocalEvent(
   const cleanTitle = input.title.trim().slice(0, EVENT_TITLE_MAX_LEN);
   const cleanNote = input.note.trim().slice(0, EVENT_NOTE_MAX_LEN);
   const cleanLoc = input.location.trim().slice(0, EVENT_LOCATION_MAX_LEN);
+  const cleanCity = input.city
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, EVENT_CITY_MAX_LEN);
   const maxPlayers = Math.min(
     EVENT_MAX_PLAYERS,
     Math.max(EVENT_MIN_PLAYERS, Math.round(input.maxPlayers)),
@@ -44,14 +55,50 @@ export async function createLocalEvent(
   if (!cleanTitle) {
     throw new Error('Event title is required.');
   }
+  if (!cleanCity) {
+    throw new Error('City / area is required (e.g. Chennai).');
+  }
   if (!cleanLoc) {
-    throw new Error('Event location is required.');
+    throw new Error('Event venue or address is required.');
   }
   if (!EVENT_DATE_REGEX.test(input.eventDate)) {
     throw new Error('Choose a valid date.');
   }
   if (!EVENT_TIME_REGEX.test(input.eventTime)) {
     throw new Error('Choose a valid start time.');
+  }
+
+  let lat: number | undefined;
+  let lng: number | undefined;
+  const hasLat = typeof input.lat === 'number';
+  const hasLng = typeof input.lng === 'number';
+  if (hasLat !== hasLng) {
+    throw new Error('Both latitude and longitude are required when pinning a location.');
+  }
+  if (hasLat && hasLng) {
+    if (
+      !Number.isFinite(input.lat) ||
+      !Number.isFinite(input.lng) ||
+      input.lat! < -90 ||
+      input.lat! > 90 ||
+      input.lng! < -180 ||
+      input.lng! > 180
+    ) {
+      throw new Error('Invalid map coordinates.');
+    }
+    lat = Number(input.lat!.toFixed(6));
+    lng = Number(input.lng!.toFixed(6));
+  }
+
+  const normalizedUrl = normalizeAndValidateMapUrl(input.mapUrl);
+  const resolvedMapUrl =
+    normalizedUrl ??
+    (lat !== undefined && lng !== undefined
+      ? buildGoogleMapsExternalUrl(lat, lng)
+      : undefined);
+
+  if (!resolvedMapUrl) {
+    throw new Error('Pin the event on the map or enter a valid Google Maps URL.');
   }
 
   const eventRef = doc(collection(db, 'events'));
@@ -64,6 +111,8 @@ export async function createLocalEvent(
       category: input.category,
       note: cleanNote,
       location: cleanLoc,
+      city: cleanCity,
+      mapUrl: resolvedMapUrl,
       eventDate: input.eventDate,
       eventTime: input.eventTime,
       maxPlayers,
@@ -74,6 +123,10 @@ export async function createLocalEvent(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (lat !== undefined && lng !== undefined) {
+      eventPayload.lat = lat;
+      eventPayload.lng = lng;
+    }
     if (host.uniqueId && isValidUniqueId(host.uniqueId)) {
       eventPayload.hostUniqueId = host.uniqueId;
     }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { APIProvider } from '@vis.gl/react-google-maps';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AndroidStarterDrawer } from './components/AndroidStarterDrawer';
 import { AppShellWorkspace } from './components/AppShellWorkspace';
@@ -7,6 +8,51 @@ import { PhoneAuthGate } from './components/PhoneAuthGate';
 import { auth } from './firebase';
 import { fetchUserProfile } from './services/chatService';
 import type { UserProfile } from './types/chat';
+
+const GOOGLE_MAPS_API_KEY = (
+  import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined
+)?.trim();
+
+function MapsQuotaBanner() {
+  const [quotaExceeded, setQuotaExceeded] = useState<boolean>(false);
+
+  useEffect(() => {
+    const handleQuota = () => setQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
+
+  if (!quotaExceeded) return null;
+
+  return (
+    <div
+      role="alert"
+      className="sticky top-0 z-[100] w-full bg-amber-50 border-b border-amber-300 text-amber-950 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+    >
+      <span className="leading-snug">
+        The Google Maps API key has reached its demo quota or encountered an
+        authentication error. Interactive maps inside chat may be temporarily
+        unavailable.{' '}
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold underline underline-offset-2 text-amber-900 hover:text-amber-700"
+        >
+          Learn how to resolve quota limits
+        </a>
+        .
+      </span>
+      <button
+        type="button"
+        onClick={() => setQuotaExceeded(false)}
+        className="px-2.5 py-1 rounded-full bg-amber-200/80 hover:bg-amber-300/80 text-amber-950 font-semibold cursor-pointer shrink-0 transition-colors"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
 
 function AppShell() {
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -79,9 +125,20 @@ function AppShell() {
 }
 
 export default function App() {
-  return (
+  const content = (
     <ErrorBoundary>
+      <MapsQuotaBanner />
       <AppShell />
     </ErrorBoundary>
   );
+
+  if (GOOGLE_MAPS_API_KEY) {
+    return (
+      <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['marker']}>
+        {content}
+      </APIProvider>
+    );
+  }
+
+  return content;
 }

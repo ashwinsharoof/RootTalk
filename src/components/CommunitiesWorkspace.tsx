@@ -10,17 +10,26 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowLeft,
+  Calendar,
   Check,
+  Copy,
+  ImagePlus,
+  Loader2,
   MapPin,
-  Plus,
+  Megaphone,
   Radio,
   Search,
   Send,
+  Store,
+  Tag,
   Trash2,
+  X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   deleteCommunityPost,
+  fetchCommunityMediaBlobUrl,
+  getCachedCommunityMediaUrl,
   joinCommunity,
   leaveCommunity,
   publishCommunityPost,
@@ -29,11 +38,15 @@ import type {
   Community,
   CommunityCategory,
   CommunityPost,
+  DirectChatPeer,
   UserProfile,
 } from '../types/chat';
+import { preparePhotoFile, type PreparedMedia } from '../utils/media';
 import {
   COMMUNITY_CATEGORIES,
   getCommunityCategoryLabel,
+  OFFER_CODE_MAX_LEN,
+  OFFER_TITLE_MAX_LEN,
 } from '../utils/social';
 import {
   formatRelativeDate,
@@ -41,40 +54,144 @@ import {
   getInitials,
   MESSAGE_MAX_LEN,
 } from '../utils/userId';
-import { CreateCommunityModal } from './CreateCommunityModal';
+import { LocalBusinessWorkspace } from './LocalBusinessWorkspace';
+
+const ChannelPostPhoto: React.FC<{
+  communityId: string;
+  mediaId: string;
+  mimeType: string;
+  fileName: string;
+  onExpand: (url: string, name: string) => void;
+}> = ({ communityId, mediaId, mimeType, fileName, onExpand }) => {
+  const [url, setUrl] = useState<string | null>(
+    () => getCachedCommunityMediaUrl(communityId, mediaId) ?? null,
+  );
+  const [failed, setFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    const cached = getCachedCommunityMediaUrl(communityId, mediaId);
+    if (cached) {
+      setUrl(cached);
+      setFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setFailed(false);
+    fetchCommunityMediaBlobUrl(communityId, mediaId, mimeType)
+      .then((resolved) => {
+        if (!cancelled) setUrl(resolved);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [communityId, mediaId, mimeType]);
+
+  if (failed) {
+    return (
+      <div className="rounded-2xl bg-white border border-[#E4E8EB] p-4 text-xs text-[#64747C] text-center">
+        Photo unavailable
+      </div>
+    );
+  }
+
+  if (!url) {
+    return (
+      <div className="h-44 rounded-2xl bg-white border border-[#E4E8EB] flex items-center justify-center">
+        <Loader2 className="w-5 h-5 animate-spin text-[#C94626]" />
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onExpand(url, fileName)}
+      className="block w-full overflow-hidden rounded-2xl bg-[#0B1A1F] border border-[#E4E8EB] cursor-pointer group"
+    >
+      <img
+        src={url}
+        alt={fileName}
+        className="w-full max-h-[340px] object-cover group-hover:scale-[1.02] transition-transform duration-200"
+      />
+    </button>
+  );
+};
 
 interface CommunitiesWorkspaceProps {
   myProfile: UserProfile;
   onMobileDetailOpenChange?: (isOpen: boolean) => void;
   createSignal?: number;
+  onStartDirectChat?: (peer: DirectChatPeer) => void;
 }
 
 export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
   myProfile,
   onMobileDetailOpenChange,
   createSignal,
+  onStartDirectChat,
 }) => {
+  const [localMode, setLocalMode] = useState<'businesses' | 'channels'>(
+    'businesses',
+  );
+  const [businessCreateSignal, setBusinessCreateSignal] = useState<number>(0);
+  const lastCreateSignalRef = useRef<number>(0);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [communitiesLoaded, setCommunitiesLoaded] = useState<boolean>(false);
   const [joinedIds, setJoinedIds] = useState<Set<string>>(() => new Set());
-  const [viewFilter, setViewFilter] = useState<'discover' | 'joined'>('discover');
+  const [viewFilter, setViewFilter] = useState<'discover' | 'joined'>('joined');
   const [categoryFilter, setCategoryFilter] = useState<CommunityCategory | 'all'>('all');
   const [keywordQuery, setKeywordQuery] = useState<string>('');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [postsLoading, setPostsLoading] = useState<boolean>(false);
   const [postDraft, setPostDraft] = useState<string>('');
+  const [postMode, setPostMode] = useState<'update' | 'offer'>('update');
+  const [offerTitle, setOfferTitle] = useState<string>('');
+  const [offerCode, setOfferCode] = useState<string>('');
+  const [offerExpiry, setOfferExpiry] = useState<string>('');
+  const [draftPhoto, setDraftPhoto] = useState<{
+    prepared: PreparedMedia;
+    previewUrl: string;
+  } | null>(null);
+  const [preparingPhoto, setPreparingPhoto] = useState<boolean>(false);
+  const [expandedPhoto, setExpandedPhoto] = useState<{
+    url: string;
+    name: string;
+  } | null>(null);
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [posting, setPosting] = useState<boolean>(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string>('');
-  const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
 
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const draftPhotoRef = useRef<typeof draftPhoto>(null);
   const uid = myProfile.uid;
 
   useEffect(() => {
-    if (createSignal && createSignal > 0) {
-      setIsCreateOpen(true);
+    draftPhotoRef.current = draftPhoto;
+  }, [draftPhoto]);
+
+  useEffect(() => {
+    return () => {
+      if (draftPhotoRef.current) {
+        URL.revokeObjectURL(draftPhotoRef.current.previewUrl);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      createSignal &&
+      createSignal > 0 &&
+      createSignal !== lastCreateSignalRef.current
+    ) {
+      lastCreateSignalRef.current = createSignal;
+      setLocalMode('businesses');
+      setBusinessCreateSignal((n) => n + 1);
     }
   }, [createSignal]);
 
@@ -134,11 +251,22 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
   );
 
   useEffect(() => {
-    onMobileDetailOpenChange?.(Boolean(activeCommunity));
+    onMobileDetailOpenChange?.(
+      localMode === 'channels' && Boolean(activeCommunity),
+    );
     return () => onMobileDetailOpenChange?.(false);
-  }, [activeCommunity, onMobileDetailOpenChange]);
+  }, [localMode, activeCommunity, onMobileDetailOpenChange]);
 
   useEffect(() => {
+    setPostDraft('');
+    setPostMode('update');
+    setOfferTitle('');
+    setOfferCode('');
+    setOfferExpiry('');
+    setDraftPhoto((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
     if (!activeId) {
       setPosts([]);
       return;
@@ -229,19 +357,61 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
     }
   };
 
+  const handleClearDraftPhoto = () => {
+    setDraftPhoto((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  };
+
+  const handlePhotoSelected = async (fileList: FileList | null) => {
+    const file = fileList?.[0];
+    if (!file) return;
+    setPreparingPhoto(true);
+    setActionError('');
+    try {
+      const prepared = await preparePhotoFile(file);
+      setDraftPhoto((prev) => {
+        if (prev) URL.revokeObjectURL(prev.previewUrl);
+        return {
+          prepared,
+          previewUrl: URL.createObjectURL(prepared.blob),
+        };
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Could not prepare selected photo.',
+      );
+    } finally {
+      setPreparingPhoto(false);
+    }
+  };
+
   const handlePublish = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!activeCommunity || posting) return;
+    if (!activeCommunity || posting || preparingPhoto) return;
     const text = postDraft.trim();
-    if (!text) return;
+    const hasOffer = postMode === 'offer' && Boolean(offerTitle.trim());
+    const hasPhoto = Boolean(draftPhoto);
+    if (!text && !hasOffer && !hasPhoto) return;
 
     setPosting(true);
     setActionError('');
-    setPostDraft('');
     try {
-      await publishCommunityPost(activeCommunity.id, myProfile, text);
+      await publishCommunityPost(activeCommunity.id, myProfile, text, {
+        postType: postMode,
+        offerTitle: postMode === 'offer' ? offerTitle : undefined,
+        offerCode: postMode === 'offer' ? offerCode : undefined,
+        offerExpiry: postMode === 'offer' ? offerExpiry : undefined,
+        photo: draftPhoto?.prepared,
+      });
+      setPostDraft('');
+      setOfferTitle('');
+      setOfferCode('');
+      setOfferExpiry('');
+      setPostMode('update');
+      handleClearDraftPhoto();
     } catch (err) {
-      setPostDraft(text);
       setActionError(
         err instanceof Error ? err.message : 'Could not post update.',
       );
@@ -250,8 +420,82 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
     }
   };
 
+  const handleCopyCode = async (postId: string, code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeId(postId);
+      window.setTimeout(() => {
+        setCopiedCodeId((curr) => (curr === postId ? null : curr));
+      }, 2000);
+    } catch {
+      // Clipboard API may be blocked in some contexts
+    }
+  };
+
+  const handleOpenChannel = (channelId: string) => {
+    setActiveId(channelId);
+    setLocalMode('channels');
+    setViewFilter('discover');
+    setActionError('');
+  };
+
   const isCreator = activeCommunity ? activeCommunity.creatorUid === uid : false;
   const isJoinedActive = activeCommunity ? joinedIds.has(activeCommunity.id) : false;
+  const isBusinessChannel = activeCommunity?.channelType === 'business';
+  const canPublishNow =
+    !posting &&
+    !preparingPhoto &&
+    (postMode === 'offer'
+      ? Boolean(offerTitle.trim())
+      : Boolean(postDraft.trim() || draftPhoto));
+
+  const headerSwitcher = (
+    <div
+      role="tablist"
+      aria-label="Local view switcher"
+      className="inline-flex items-center gap-0.5 p-1 bg-[#F4F6F7] rounded-full shrink-0"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={localMode === 'businesses'}
+        onClick={() => setLocalMode('businesses')}
+        className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+          localMode === 'businesses'
+            ? 'bg-white text-[#0E1C21] shadow-sm'
+            : 'text-[#64747C] hover:text-[#0E1C21]'
+        }`}
+      >
+        Places
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={localMode === 'channels'}
+        onClick={() => setLocalMode('channels')}
+        className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+          localMode === 'channels'
+            ? 'bg-white text-[#0E1C21] shadow-sm'
+            : 'text-[#64747C] hover:text-[#0E1C21]'
+        }`}
+      >
+        Channels
+      </button>
+    </div>
+  );
+
+  if (localMode === 'businesses') {
+    return (
+      <LocalBusinessWorkspace
+        myProfile={myProfile}
+        createSignal={businessCreateSignal}
+        onStartDirectChat={onStartDirectChat}
+        headerSwitcher={headerSwitcher}
+        subscribedChannelIds={joinedIds}
+        onOpenChannel={handleOpenChannel}
+      />
+    );
+  }
 
   return (
     <div className="flex-1 flex min-h-0 min-w-0 bg-white">
@@ -267,18 +511,12 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                 Local
               </h1>
               <p className="text-xs text-[#64747C] mt-0.5">
-                Search by keyword and follow channels
+                Business updates, photos & offers
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsCreateOpen(true)}
-              className="min-h-[40px] px-4 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors shadow-sm"
-            >
-              <Plus className="w-4 h-4" />
-              Create
-            </button>
           </div>
+
+          <div>{headerSwitcher}</div>
 
           <div className="relative">
             <Search className="w-4 h-4 text-[#64747C] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -286,23 +524,12 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
               type="text"
               value={keywordQuery}
               onChange={(e) => setKeywordQuery(e.target.value)}
-              placeholder="Search keyword (e.g. badminton, tech, area)"
+              placeholder="Search subscribed or business channels"
               className="w-full min-h-[42px] pl-10 pr-4 rounded-full bg-[#F4F6F7] border border-transparent focus:bg-white focus:border-[#C94626] focus:outline-none text-sm text-[#0E1C21] placeholder:text-[#64747C] transition-colors"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F6F7] rounded-full">
-            <button
-              type="button"
-              onClick={() => setViewFilter('discover')}
-              className={`min-h-[36px] rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                viewFilter === 'discover'
-                  ? 'bg-white text-[#0E1C21] shadow-sm'
-                  : 'text-[#64747C] hover:text-[#0E1C21]'
-              }`}
-            >
-              Discover ({communities.length})
-            </button>
             <button
               type="button"
               onClick={() => setViewFilter('joined')}
@@ -312,7 +539,18 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                   : 'text-[#64747C] hover:text-[#0E1C21]'
               }`}
             >
-              Joined ({joinedIds.size})
+              Subscribed ({joinedIds.size})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewFilter('discover')}
+              className={`min-h-[36px] rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                viewFilter === 'discover'
+                  ? 'bg-white text-[#0E1C21] shadow-sm'
+                  : 'text-[#64747C] hover:text-[#0E1C21]'
+              }`}
+            >
+              All ({communities.length})
             </button>
           </div>
 
@@ -354,17 +592,17 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
             <div className="p-6 text-center space-y-3">
               <p className="text-sm text-[#526068] leading-relaxed">
                 {keywordQuery
-                  ? `No communities matched "${keywordQuery}". Start one for your neighborhood or interest.`
+                  ? `No channels matched "${keywordQuery}".`
                   : viewFilter === 'joined'
-                    ? 'You have not joined any channels yet. Switch to Discover to find local communities.'
-                    : 'No local communities yet. Create the first channel.'}
+                    ? 'No subscribed channels yet. Subscribe to a business in Places to see its updates, photos, and offers here.'
+                    : 'No business channels yet. Channels are created automatically whenever a business is added in Places.'}
               </p>
               <button
                 type="button"
-                onClick={() => setIsCreateOpen(true)}
-                className="min-h-[42px] px-5 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-xs font-semibold cursor-pointer transition-colors"
+                onClick={() => setLocalMode('businesses')}
+                className="min-h-[40px] px-5 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-xs font-semibold cursor-pointer transition-colors"
               >
-                Create Channel
+                Browse Places
               </button>
             </div>
           ) : (
@@ -402,9 +640,20 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-sm font-semibold text-[#0E1C21] truncate">
-                        {comm.name}
-                      </span>
+                      <div className="min-w-0 flex items-center gap-1.5">
+                        <span className="text-sm font-semibold text-[#0E1C21] truncate">
+                          {comm.name}
+                        </span>
+                        {comm.channelType === 'business' && (
+                          <span
+                            title="Business channel"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#FDF1EE] text-[#C94626] text-[10px] font-bold shrink-0"
+                          >
+                            <Store className="w-2.5 h-2.5" />
+                            Biz
+                          </span>
+                        )}
+                      </div>
                       {!isOwner && (
                         <button
                           type="button"
@@ -416,14 +665,16 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                               : 'bg-[#C94626] hover:bg-[#B23B1E] text-white'
                           }`}
                         >
-                          {isJoined ? 'Joined' : 'Join'}
+                          {isJoined ? 'Subscribed' : 'Subscribe'}
                         </button>
                       )}
                     </div>
                     <div className="text-[11px] text-[#64747C] mt-0.5 font-mono tabular-nums truncate">
-                      {getCommunityCategoryLabel(comm.category)}
+                      {comm.channelType === 'business'
+                        ? 'Business'
+                        : getCommunityCategoryLabel(comm.category)}
                       {comm.location ? ` · ${comm.location}` : ''}
-                      {` · ${comm.memberCount} follower${comm.memberCount === 1 ? '' : 's'}`}
+                      {` · ${comm.memberCount} subscriber${comm.memberCount === 1 ? '' : 's'}`}
                     </div>
                     <p className="text-xs text-[#526068] line-clamp-1 mt-1">
                       {comm.lastPostText || comm.description || 'Broadcast channel'}
@@ -481,10 +732,10 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                   {isJoinedActive ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-[#C94626]" />
-                      Following
+                      Subscribed
                     </>
                   ) : (
-                    'Join Channel'
+                    'Subscribe'
                   )}
                 </button>
               )}
@@ -492,8 +743,9 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
 
             <div className="bg-[#C94626] text-white shrink-0 px-4 sm:px-6 pt-1.5 pb-5 flex items-center justify-between gap-2 text-xs font-medium">
               <span className="font-mono tabular-nums">
-                {activeCommunity.memberCount} follower
+                {activeCommunity.memberCount} subscriber
                 {activeCommunity.memberCount === 1 ? '' : 's'}
+                {isBusinessChannel ? ' · Business Channel' : ''}
               </span>
               <span className="text-white/85 truncate">
                 {activeCommunity.location || 'Local broadcast channel'}
@@ -505,10 +757,13 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                 <div className="max-w-2xl rounded-2xl bg-[#F4F6F7] p-4 space-y-2">
                   <p className="text-sm text-[#0E1C21] leading-relaxed">
                     {activeCommunity.description ||
-                      'A local broadcast channel for updates and announcements.'}
+                      'A local broadcast channel for updates, photos, and offers.'}
                   </p>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#64747C]">
-                    <span>Hosted by {activeCommunity.creatorName}</span>
+                    <span>
+                      {isBusinessChannel ? 'Business owner: ' : 'Hosted by '}
+                      {activeCommunity.creatorName}
+                    </span>
                     {activeCommunity.location && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -543,45 +798,109 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                 ) : posts.length === 0 ? (
                   <div className="py-12 text-sm text-[#64747C] max-w-md">
                     {isCreator
-                      ? 'Publish your first announcement below. Everyone who joins this channel will receive it instantly.'
-                      : 'No announcements posted yet. Join to stay updated when the channel admin posts.'}
+                      ? 'Send your first message, photo, or special offer below. All subscribers receive updates even when they are away from your location.'
+                      : 'No updates posted yet. Subscribe to receive messages, photos, and offers wherever you are.'}
                   </div>
                 ) : (
                   <div className="max-w-2xl space-y-3">
-                    {posts.map((post) => (
-                      <article
-                        key={post.id}
-                        className="rounded-3xl bg-[#F4F6F7] px-5 py-4 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="text-xs text-[#526068]">
-                            <span className="font-semibold text-[#C94626]">
-                              {post.authorName}
-                            </span>
-                            <span aria-hidden="true"> · </span>
-                            <span className="font-mono tabular-nums text-[#64747C]">
-                              {formatRelativeDate(post.createdAt)} ·{' '}
-                              {formatTimeShort(post.createdAt)}
-                            </span>
+                    {posts.map((post) => {
+                      const isOffer = post.postType === 'offer';
+                      return (
+                        <article
+                          key={post.id}
+                          className={`rounded-3xl px-5 py-4 space-y-2.5 ${
+                            isOffer
+                              ? 'bg-[#FDF1EE] border border-[#F3CBC1]'
+                              : 'bg-[#F4F6F7]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-xs text-[#526068] flex flex-wrap items-center gap-1.5">
+                              {isOffer && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#C94626] text-white text-[10px] font-bold uppercase tracking-wide">
+                                  <Tag className="w-2.5 h-2.5" />
+                                  Offer
+                                </span>
+                              )}
+                              <span className="font-semibold text-[#C94626]">
+                                {post.authorName}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums text-[#64747C]">
+                                {formatRelativeDate(post.createdAt)} ·{' '}
+                                {formatTimeShort(post.createdAt)}
+                              </span>
+                            </div>
+                            {isCreator && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void deleteCommunityPost(
+                                    activeCommunity.id,
+                                    post.id,
+                                  )
+                                }
+                                aria-label="Delete update"
+                                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-full text-[#64747C] hover:text-[#B23B1E] hover:bg-white cursor-pointer transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
-                          {isCreator && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void deleteCommunityPost(activeCommunity.id, post.id)
-                              }
-                              aria-label="Delete update"
-                              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-full text-[#64747C] hover:text-[#B23B1E] hover:bg-[#FDF1EE] cursor-pointer transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+
+                          {isOffer && post.offerTitle && (
+                            <h3 className="font-display text-base font-bold text-[#0E1C21]">
+                              {post.offerTitle}
+                            </h3>
                           )}
-                        </div>
-                        <p className="text-[15px] text-[#0E1C21] leading-relaxed whitespace-pre-wrap break-words">
-                          {post.text}
-                        </p>
-                      </article>
-                    ))}
+
+                          {post.photoMediaId && post.photoMimeType && (
+                            <ChannelPostPhoto
+                              communityId={activeCommunity.id}
+                              mediaId={post.photoMediaId}
+                              mimeType={post.photoMimeType}
+                              fileName={post.photoFileName || 'Channel photo'}
+                              onExpand={(url, name) =>
+                                setExpandedPhoto({ url, name })
+                              }
+                            />
+                          )}
+
+                          {(!isOffer || post.text !== post.offerTitle) && (
+                            <p className="text-[15px] text-[#0E1C21] leading-relaxed whitespace-pre-wrap break-words">
+                              {post.text}
+                            </p>
+                          )}
+
+                          {isOffer && (post.offerCode || post.offerExpiry) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              {post.offerCode && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyCode(post.id, post.offerCode!)
+                                  }
+                                  className="min-h-[32px] px-3 rounded-xl bg-white border border-dashed border-[#C94626] text-xs font-mono font-bold text-[#B23B1E] inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/80"
+                                >
+                                  <span>{post.offerCode}</span>
+                                  {copiedCodeId === post.id ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                              {post.offerExpiry && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#526068]">
+                                  <Calendar className="w-3 h-3 text-[#C94626]" />
+                                  Valid until {post.offerExpiry}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
                 <div ref={feedEndRef} />
@@ -590,8 +909,108 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
               {isCreator ? (
                 <form
                   onSubmit={(e) => void handlePublish(e)}
-                  className="shrink-0 border-t border-[#E4E8EB] bg-white p-3 sm:p-4"
+                  className="shrink-0 border-t border-[#E4E8EB] bg-white p-3 sm:p-4 space-y-2.5"
                 >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="inline-flex items-center gap-1 p-0.5 bg-[#F4F6F7] rounded-full">
+                      <button
+                        type="button"
+                        onClick={() => setPostMode('update')}
+                        className={`min-h-[30px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          postMode === 'update'
+                            ? 'bg-white text-[#0E1C21] shadow-xs'
+                            : 'text-[#64747C] hover:text-[#0E1C21]'
+                        }`}
+                      >
+                        <Megaphone className="w-3 h-3" />
+                        Update
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPostMode('offer')}
+                        className={`min-h-[30px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          postMode === 'offer'
+                            ? 'bg-[#C94626] text-white shadow-xs'
+                            : 'text-[#64747C] hover:text-[#0E1C21]'
+                        }`}
+                      >
+                        <Tag className="w-3 h-3" />
+                        Offer
+                      </button>
+                    </div>
+
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handlePhotoSelected(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={preparingPhoto || posting}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="min-h-[30px] px-3 rounded-full bg-[#F4F6F7] hover:bg-[#E4E8EB] text-xs font-semibold text-[#0E1C21] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      {preparingPhoto ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C94626]" />
+                      ) : (
+                        <ImagePlus className="w-3.5 h-3.5 text-[#C94626]" />
+                      )}
+                      <span>{draftPhoto ? 'Change Photo' : 'Add Photo'}</span>
+                    </button>
+                  </div>
+
+                  {postMode === 'offer' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        required
+                        maxLength={OFFER_TITLE_MAX_LEN}
+                        value={offerTitle}
+                        onChange={(e) => setOfferTitle(e.target.value)}
+                        placeholder="Offer title * (e.g. 20% Off)"
+                        className="sm:col-span-1 min-h-[38px] px-3 rounded-xl bg-[#FDF1EE]/60 border border-[#F3CBC1] focus:bg-white focus:border-[#C94626] focus:outline-none text-xs text-[#0E1C21]"
+                      />
+                      <input
+                        type="text"
+                        maxLength={OFFER_CODE_MAX_LEN}
+                        value={offerCode}
+                        onChange={(e) => setOfferCode(e.target.value)}
+                        placeholder="Code (optional, e.g. SAVE20)"
+                        className="min-h-[38px] px-3 rounded-xl bg-[#F4F6F7] border border-[#E4E8EB] focus:bg-white focus:border-[#C94626] focus:outline-none text-xs font-mono uppercase text-[#0E1C21]"
+                      />
+                      <input
+                        type="date"
+                        value={offerExpiry}
+                        onChange={(e) => setOfferExpiry(e.target.value)}
+                        aria-label="Offer valid until date"
+                        className="min-h-[38px] px-3 rounded-xl bg-[#F4F6F7] border border-[#E4E8EB] focus:bg-white focus:border-[#C94626] focus:outline-none text-xs text-[#0E1C21]"
+                      />
+                    </div>
+                  )}
+
+                  {draftPhoto && (
+                    <div className="relative inline-block">
+                      <img
+                        src={draftPhoto.previewUrl}
+                        alt="Attached update preview"
+                        className="h-20 w-28 rounded-2xl object-cover border border-[#E4E8EB]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleClearDraftPhoto}
+                        aria-label="Remove attached photo"
+                        className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#0B1A1F] text-white flex items-center justify-center cursor-pointer hover:bg-[#C94626]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
                   <div className="flex items-end gap-2">
                     <div className="flex-1 min-w-0 flex items-end rounded-[28px] bg-[#F4F6F7] border border-[#E4E8EB] focus-within:bg-white focus-within:border-[#C94626] px-3 py-1 transition-colors">
                       <textarea
@@ -605,24 +1024,36 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                             void handlePublish();
                           }
                         }}
-                        placeholder="Post an announcement to followers..."
+                        placeholder={
+                          postMode === 'offer'
+                            ? 'Add offer details (optional)...'
+                            : 'Share an update or message to subscribers...'
+                        }
                         className="flex-1 min-w-0 min-h-[40px] max-h-32 py-2 px-1 bg-transparent focus:outline-none text-[15px] text-[#0E1C21] placeholder:text-[#64747C] resize-none"
                       />
                     </div>
                     <button
                       type="submit"
-                      disabled={!postDraft.trim() || posting}
-                      aria-label="Publish announcement"
+                      disabled={!canPublishNow}
+                      aria-label={
+                        postMode === 'offer' ? 'Publish offer' : 'Publish update'
+                      }
                       className="h-12 w-12 rounded-full bg-[#0B1A1F] hover:bg-[#173038] disabled:opacity-35 text-white inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors shadow-sm"
                     >
-                      <Send className="w-4 h-4" />
+                      {posting ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 </form>
               ) : (
                 <div className="shrink-0 border-t border-[#E4E8EB] bg-white px-4 sm:px-6 py-3.5 text-xs text-[#64747C] flex items-center justify-between gap-3">
                   <span>
-                    Broadcast channel · only the creator can post updates.
+                    {isBusinessChannel
+                      ? 'Only the business owner can send updates, photos, and offers.'
+                      : 'Broadcast channel · only the creator can post updates.'}
                   </span>
                   {!isJoinedActive && (
                     <button
@@ -631,7 +1062,7 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                       onClick={() => void handleToggleMembership(activeCommunity)}
                       className="min-h-[38px] px-4 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                     >
-                      Join Channel
+                      Subscribe
                     </button>
                   )}
                 </div>
@@ -646,35 +1077,50 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
               </div>
               <div className="space-y-1.5">
                 <h2 className="font-display text-xl font-bold text-[#0E1C21]">
-                  Discover local channels
+                  Your Business Channels
                 </h2>
                 <p className="text-sm text-[#526068] leading-relaxed">
-                  Search any keyword to join nearby neighborhood, sports, or
-                  hobby channels—or launch your own broadcast feed.
+                  Subscribe to any business in Places to receive updates, photos,
+                  and offers here—even when you are away from that location.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setIsCreateOpen(true)}
+                onClick={() => setLocalMode('businesses')}
                 className="min-h-[44px] px-6 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-sm"
               >
-                <Plus className="w-4 h-4" />
-                Create Community
+                <Store className="w-4 h-4" />
+                Browse Places
               </button>
             </div>
           </div>
         )}
       </section>
 
-      <CreateCommunityModal
-        isOpen={isCreateOpen}
-        myProfile={myProfile}
-        onClose={() => setIsCreateOpen(false)}
-        onCommunityCreated={(id) => {
-          setActiveId(id);
-          setViewFilter('discover');
-        }}
-      />
+      {expandedPhoto && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={expandedPhoto.name}
+          className="fixed inset-0 z-[60] bg-[#0B1A1F]/90 flex items-center justify-center p-4"
+          onClick={() => setExpandedPhoto(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setExpandedPhoto(null)}
+            aria-label="Close photo preview"
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={expandedPhoto.url}
+            alt={expandedPhoto.name}
+            className="max-w-full max-h-[88dvh] rounded-2xl object-contain shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FileText, ImagePlus, Smile, Video, X } from 'lucide-react';
+import { FileText, ImagePlus, MapPin, Smile, Video, X } from 'lucide-react';
 import { DOCUMENT_ACCEPT_ATTR } from '../utils/media';
 import {
   STICKER_PACKS,
@@ -14,6 +14,7 @@ interface ChatAttachmentBarProps {
   onPickVideo: (file: File) => void;
   onPickDocument: (file: File) => void;
   onPickSticker: (stickerId: string) => void;
+  onPickLocation?: () => void;
 }
 
 export const ChatAttachmentBar: React.FC<ChatAttachmentBarProps> = ({
@@ -22,6 +23,7 @@ export const ChatAttachmentBar: React.FC<ChatAttachmentBarProps> = ({
   onPickVideo,
   onPickDocument,
   onPickSticker,
+  onPickLocation,
 }) => {
   const [stickerOpen, setStickerOpen] = useState<boolean>(false);
   const [activePack, setActivePack] = useState<StickerPackId>('reactions');
@@ -161,6 +163,22 @@ export const ChatAttachmentBar: React.FC<ChatAttachmentBarProps> = ({
       >
         <Smile className="w-[18px] h-[18px]" />
       </button>
+
+      {onPickLocation && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            setStickerOpen(false);
+            onPickLocation();
+          }}
+          aria-label="Share current location"
+          title="Share location"
+          className="min-h-[40px] min-w-[34px] sm:min-w-[38px] flex items-center justify-center rounded-full text-[#526068] hover:text-[#4B565D] hover:bg-black/[0.06] disabled:opacity-40 transition-colors cursor-pointer"
+        >
+          <MapPin className="w-[18px] h-[18px]" />
+        </button>
+      )}
 
       {stickerOpen && (
         <div

@@ -252,7 +252,7 @@
         },
         "messageType": {
           "type": "string",
-          "enum": ["text", "photo", "video", "document", "sticker"],
+          "enum": ["text", "photo", "video", "document", "sticker", "location"],
           "description": "Optional message kind (defaults to text)."
         },
         "stickerId": {
@@ -326,6 +326,24 @@
           "minLength": 0,
           "maxLength": 90000,
           "description": "Small JPEG thumbnail data URL for video preview."
+        },
+        "locationLat": {
+          "type": "number",
+          "description": "Shared location latitude (-90 to 90)."
+        },
+        "locationLng": {
+          "type": "number",
+          "description": "Shared location longitude (-180 to 180)."
+        },
+        "locationAccuracyM": {
+          "type": "number",
+          "description": "Optional GPS accuracy radius in meters (0 to 100000)."
+        },
+        "locationLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Optional user-provided location label."
         },
         "createdAt": {
           "type": "string",
@@ -473,7 +491,7 @@
         },
         "messageType": {
           "type": "string",
-          "enum": ["text", "photo", "video", "document", "sticker"],
+          "enum": ["text", "photo", "video", "document", "sticker", "location"],
           "description": "Optional message kind (defaults to text)."
         },
         "stickerId": {
@@ -547,6 +565,24 @@
           "minLength": 0,
           "maxLength": 90000,
           "description": "Small JPEG thumbnail data URL for video preview."
+        },
+        "locationLat": {
+          "type": "number",
+          "description": "Shared location latitude (-90 to 90)."
+        },
+        "locationLng": {
+          "type": "number",
+          "description": "Shared location longitude (-180 to 180)."
+        },
+        "locationAccuracyM": {
+          "type": "number",
+          "description": "Optional GPS accuracy radius in meters (0 to 100000)."
+        },
+        "locationLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Optional user-provided location label."
         },
         "createdAt": {
           "type": "string",
@@ -630,6 +666,17 @@
           "description": "Neighborhood or city label.",
           "minLength": 0,
           "maxLength": 80
+        },
+        "channelType": {
+          "type": "string",
+          "enum": ["community", "business"],
+          "description": "Distinguishes community channels from business broadcast channels."
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Linked localBusinesses document ID for business channels."
         },
         "category": {
           "type": "string",
@@ -761,6 +808,41 @@
           "minLength": 1,
           "maxLength": 2000
         },
+        "postType": {
+          "type": "string",
+          "enum": ["update", "offer"],
+          "description": "Post type: standard update or promotional offer."
+        },
+        "offerTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "offerCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "offerExpiry": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "photoMediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "photoMimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp", "image/gif"]
+        },
+        "photoFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoWidth": { "type": "integer" },
+        "photoHeight": { "type": "integer" },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -808,6 +890,27 @@
           "description": "Venue name or neighborhood location.",
           "minLength": 1,
           "maxLength": 120
+        },
+        "city": {
+          "type": "string",
+          "description": "City name used for location-based filtering (e.g. Chennai).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "lat": {
+          "type": "number",
+          "description": "Optional pinned latitude coordinate (-90 to 90)."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Optional pinned longitude coordinate (-180 to 180)."
+        },
+        "mapUrl": {
+          "type": "string",
+          "description": "External map URL (http/https) for venue directions.",
+          "minLength": 8,
+          "maxLength": 400,
+          "pattern": "^https?://.*"
         },
         "eventDate": {
           "type": "string",
@@ -920,6 +1023,211 @@
         }
       },
       "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "SessionDescription": {
+      "title": "SessionDescription",
+      "description": "WebRTC SDP offer or answer payload.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["offer", "answer"] },
+        "sdp": { "type": "string", "minLength": 1, "maxLength": 32000 }
+      },
+      "required": ["type", "sdp"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Peer-to-peer WebRTC audio or video call signaling document inside a 1-on-1 chat.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "callerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "calleeName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "active", "declined", "ended", "missed"] },
+        "offer": { "$ref": "#/entities/SessionDescription" },
+        "answer": { "$ref": "#/entities/SessionDescription" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "chatId",
+        "callerId",
+        "callerName",
+        "calleeId",
+        "calleeName",
+        "callType",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IceCandidate": {
+      "title": "IceCandidate",
+      "description": "WebRTC ICE candidate exchanged between caller and callee.",
+      "type": "object",
+      "properties": {
+        "candidate": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "sdpMid": { "type": "string", "maxLength": 64 },
+        "sdpMLineIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["candidate", "createdAt"]
+    },
+    "IncomingCallInvite": {
+      "title": "IncomingCallInvite",
+      "description": "Lightweight per-user incoming call notification record written alongside a chat call session.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "callerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "chatId", "callerId", "callerName", "calleeId", "callType", "createdAt"]
+    },
+    "LocalBusiness": {
+      "title": "LocalBusiness",
+      "description": "Location-anchored local business listing (Google Business style) shown on the Local discovery map.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": {
+          "type": "string",
+          "enum": ["salon", "cafe", "restaurant", "gym", "clinic", "grocery", "bakery", "auto", "electronics", "pharmacy", "other"]
+        },
+        "customCategory": { "type": "string", "minLength": 0, "maxLength": 40, "description": "Required custom label when category is other (Others)." },
+        "description": { "type": "string", "minLength": 0, "maxLength": 360 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "hours": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "contactPhone": { "type": "string", "minLength": 5, "maxLength": 24, "description": "Mandatory business phone number for new listings." },
+        "website": { "type": "string", "minLength": 0, "maxLength": 200, "description": "Optional http/https business website URL." },
+        "contactEmail": { "type": "string", "minLength": 0, "maxLength": 120, "description": "Optional business email address." },
+        "mediaItems": { "type": "array", "description": "Optional metadata array for up to 6 business photos/videos stored in the media subcollection." },
+        "keywords": { "type": "array", "description": "Up to 8 lowercase searchable keywords." },
+        "lat": { "type": "number", "description": "Business latitude (-90 to 90)." },
+        "lng": { "type": "number", "description": "Business longitude (-180 to 180)." },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "ownerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Linked communities broadcast channel ID." },
+        "ratingSum": { "type": "integer", "description": "Cumulative star rating sum for atomic average calculation." },
+        "reviewCount": { "type": "integer", "description": "Total number of on-site verified reviews." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "category",
+        "description",
+        "address",
+        "keywords",
+        "lat",
+        "lng",
+        "ownerUid",
+        "ownerName",
+        "ratingSum",
+        "reviewCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessReview": {
+      "title": "BusinessReview",
+      "description": "On-site GPS-verified business review keyed by reviewer UID (one review per user per business).",
+      "type": "object",
+      "properties": {
+        "reviewerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewerName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "reviewerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "rating": { "type": "integer", "description": "Star rating from 1 to 5." },
+        "comment": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "reviewerLat": { "type": "number", "description": "Verified GPS latitude at review time." },
+        "reviewerLng": { "type": "number", "description": "Verified GPS longitude at review time." },
+        "distanceMeters": { "type": "number", "description": "Calculated distance in meters from business (0 to 200)." },
+        "verifiedOnSite": { "type": "boolean", "description": "Must be true — user verified physically within 200m." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reviewerUid",
+        "reviewerName",
+        "rating",
+        "comment",
+        "reviewerLat",
+        "reviewerLng",
+        "distanceMeters",
+        "verifiedOnSite",
+        "createdAt"
+      ]
+    },
+    "StatusItem": {
+      "title": "StatusItem",
+      "description": "12-hour ephemeral photo or <=30s video status post, capped at 5 uploads per UTC day per user.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "ownerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sizeBytes": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "durationSec": { "type": "number" },
+        "posterDataUrl": { "type": "string", "maxLength": 90000 },
+        "caption": { "type": "string", "maxLength": 200 },
+        "quotaDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "mediaType",
+        "mimeType",
+        "fileName",
+        "sizeBytes",
+        "chunkCount",
+        "quotaDate",
+        "createdAt",
+        "expiresAt"
+      ]
+    },
+    "StatusQuota": {
+      "title": "StatusQuota",
+      "description": "Per-user UTC daily counter enforcing max 5 status uploads per day.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "count": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "count", "updatedAt"]
+    },
+    "UserAvailabilityStatus": {
+      "title": "UserAvailabilityStatus",
+      "description": "Slack-style small sticker status (in office, busy, lunch, custom) with optional auto-clear expiry, visible under the user's name.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sticker": {
+          "type": "string",
+          "enum": ["office", "busy", "lunch", "meeting", "remote", "focus", "break", "commute", "vacation", "custom"]
+        },
+        "text": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "sticker", "text", "updatedAt"]
     }
   },
   "firestore": {
@@ -947,6 +1255,10 @@
       "schema": { "$ref": "#/entities/JoinedRef" },
       "description": "Per-user index of joined event IDs."
     },
+    "/users/{userId}/incomingCalls/{callId}": {
+      "schema": { "$ref": "#/entities/IncomingCallInvite" },
+      "description": "Per-user incoming audio/video call notification mailbox."
+    },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatThread" },
       "description": "Canonical 1-on-1 chat metadata readable/writable only by the two participants."
@@ -962,6 +1274,18 @@
     "/chats/{chatId}/media/{mediaId}/chunks/{chunkIndex}": {
       "schema": { "$ref": "#/entities/ChatMediaChunk" },
       "description": "Ordered base64 media chunks scoped strictly to the two chat participants."
+    },
+    "/chats/{chatId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "WebRTC audio/video call signaling document scoped strictly to the two chat participants."
+    },
+    "/chats/{chatId}/calls/{callId}/callerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Caller ICE candidates readable by both participants and writable only by the caller."
+    },
+    "/chats/{chatId}/calls/{callId}/calleeCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidate" },
+      "description": "Callee ICE candidates readable by both participants and writable only by the callee."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/GroupThread" },
@@ -993,7 +1317,15 @@
     },
     "/communities/{communityId}/posts/{postId}": {
       "schema": { "$ref": "#/entities/CommunityPost" },
-      "description": "Broadcast announcement posts published by the community creator."
+      "description": "Broadcast announcement, photo, and offer posts published strictly by the channel/business owner."
+    },
+    "/communities/{communityId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ChatMediaMeta" },
+      "description": "Photo metadata for broadcast channel updates uploaded strictly by the channel/business owner."
+    },
+    "/communities/{communityId}/media/{mediaId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Ordered base64 chunks for channel update photos."
     },
     "/events/{eventId}": {
       "schema": { "$ref": "#/entities/LocalEvent" },
@@ -1002,6 +1334,38 @@
     "/events/{eventId}/attendees/{attendeeUid}": {
       "schema": { "$ref": "#/entities/EventAttendee" },
       "description": "Live attendee roster for an event."
+    },
+    "/localBusinesses/{businessId}": {
+      "schema": { "$ref": "#/entities/LocalBusiness" },
+      "description": "Location-anchored local business directory displayed on the Local map view."
+    },
+    "/localBusinesses/{businessId}/reviews/{reviewerUid}": {
+      "schema": { "$ref": "#/entities/BusinessReview" },
+      "description": "On-site GPS-verified business reviews (one review per user, strictly within 200m)."
+    },
+    "/localBusinesses/{businessId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ChatMediaMeta" },
+      "description": "Optional photo/video metadata uploaded by the business owner."
+    },
+    "/localBusinesses/{businessId}/media/{mediaId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Ordered base64 chunks for optional business photos and videos."
+    },
+    "/users/{userId}/statusQuota/{dateKey}": {
+      "schema": { "$ref": "#/entities/StatusQuota" },
+      "description": "Server-validated UTC daily status upload counter (max 5/day, non-deletable)."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusItem" },
+      "description": "12-hour photo or <=30s video status updates."
+    },
+    "/statuses/{statusId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Ordered base64 chunks for status photos and <=30s videos."
+    },
+    "/userStatuses/{userId}": {
+      "schema": { "$ref": "#/entities/UserAvailabilityStatus" },
+      "description": "Slack-style sticker availability status displayed under a user's name (no PII)."
     }
   }
 }

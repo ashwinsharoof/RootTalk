@@ -18,12 +18,22 @@ import {
   Users,
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  cleanupIncomingCallInvite,
+  declineIncomingCall,
+  observeIncomingCalls,
+} from '../services/callService';
 import type {
+  ActiveCallContext,
   AppSection,
+  CallType,
   Contact,
   DirectChatPeer,
+  IncomingCallInvite,
   UserProfile,
 } from '../types/chat';
+import { makeCanonicalChatId } from '../utils/userId';
+import { CallOverlayModal, IncomingCallBanner } from './CallOverlayModal';
 import { ChatWorkspace } from './ChatWorkspace';
 import { CommunitiesWorkspace } from './CommunitiesWorkspace';
 import { EventsWorkspace } from './EventsWorkspace';
@@ -59,6 +69,10 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
   const [eventCreateSignal, setEventCreateSignal] = useState<number>(0);
   const [pendingPeer, setPendingPeer] = useState<DirectChatPeer | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState<boolean>(false);
+  const [incomingInvites, setIncomingInvites] = useState<IncomingCallInvite[]>(
+    [],
+  );
+  const [activeCall, setActiveCall] = useState<ActiveCallContext | null>(null);
 
   const uid = myProfile.uid;
 
@@ -91,6 +105,23 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
     };
   }, [totalUnreadCount]);
 
+  useEffect(() => {
+    const unsub = observeIncomingCalls(uid, (invites) => {
+      const now = Date.now();
+      const fresh: IncomingCallInvite[] = [];
+      for (const inv of invites) {
+        const createdMs = inv.createdAt?.toMillis();
+        if (typeof createdMs === 'number' && now - createdMs > 120000) {
+          void cleanupIncomingCallInvite(uid, inv.callId);
+          continue;
+        }
+        fresh.push(inv);
+      }
+      setIncomingInvites(fresh);
+    });
+    return unsub;
+  }, [uid]);
+
   const handleStartDirectChat = useCallback((peer: DirectChatPeer) => {
     setPendingPeer(peer);
     setSection('chats');
@@ -99,6 +130,48 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
   const handlePendingPeerConsumed = useCallback(() => {
     setPendingPeer(null);
   }, []);
+
+  const handleStartCall = useCallback(
+    (peer: DirectChatPeer, callType: CallType) => {
+      setActiveCall((current) => {
+        if (current) return current;
+        return {
+          role: 'caller',
+          chatId: makeCanonicalChatId(uid, peer.uid),
+          callType,
+          peer,
+        };
+      });
+    },
+    [uid],
+  );
+
+  const handleAcceptIncomingCall = useCallback((invite: IncomingCallInvite) => {
+    setIncomingInvites((prev) => prev.filter((i) => i.callId !== invite.callId));
+    setActiveCall({
+      role: 'callee',
+      chatId: invite.chatId,
+      callId: invite.callId,
+      callType: invite.callType,
+      peer: {
+        uid: invite.callerId,
+        displayName: invite.callerName,
+        uniqueId: invite.callerUniqueId,
+      },
+    });
+  }, []);
+
+  const handleDeclineIncomingCall = useCallback(
+    (invite: IncomingCallInvite) => {
+      setIncomingInvites((prev) =>
+        prev.filter((i) => i.callId !== invite.callId),
+      );
+      void declineIncomingCall(invite.chatId, invite.callId, uid);
+    },
+    [uid],
+  );
+
+  const nextIncomingInvite = !activeCall ? (incomingInvites[0] ?? null) : null;
 
   const handleSwitchSection = (next: AppSection) => {
     setSection(next);
@@ -123,7 +196,7 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
       : section === 'groups'
         ? 'New Group'
         : section === 'communities'
-          ? 'Create Channel'
+          ? 'Add Local Place'
           : 'Host Event';
 
   const leftMobileTabs = NAV_ITEMS.slice(0, 2);
@@ -268,6 +341,7 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
               onPendingPeerConsumed={handlePendingPeerConsumed}
               onTotalUnreadChange={setTotalUnreadCount}
               onMobileThreadOpenChange={setMobileDetailOpen}
+              onStartCall={handleStartCall}
             />
           )}
           {section === 'groups' && (
@@ -283,6 +357,7 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
               myProfile={myProfile}
               createSignal={communityCreateSignal}
               onMobileDetailOpenChange={setMobileDetailOpen}
+              onStartDirectChat={handleStartDirectChat}
             />
           )}
           {section === 'events' && (
@@ -315,6 +390,22 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
 
           {rightMobileTabs.map(renderMobileTab)}
         </nav>
+      )}
+
+      {nextIncomingInvite && (
+        <IncomingCallBanner
+          invite={nextIncomingInvite}
+          onAccept={handleAcceptIncomingCall}
+          onDecline={handleDeclineIncomingCall}
+        />
+      )}
+
+      {activeCall && (
+        <CallOverlayModal
+          myProfile={myProfile}
+          callContext={activeCall}
+          onClose={() => setActiveCall(null)}
+        />
       )}
     </div>
   );

@@ -1,4 +1,8 @@
-import type { CommunityCategory, EventCategory } from '../types/chat';
+import type {
+  BusinessCategory,
+  CommunityCategory,
+  EventCategory,
+} from '../types/chat';
 
 // Blueprint-synchronized volumetric limits
 export const GROUP_NAME_MAX_LEN = 60;
@@ -14,10 +18,38 @@ export const COMMUNITY_KEYWORD_MAX_LEN = 24;
 export const EVENT_TITLE_MAX_LEN = 80;
 export const EVENT_NOTE_MAX_LEN = 400;
 export const EVENT_LOCATION_MAX_LEN = 120;
+export const EVENT_CITY_MAX_LEN = 60;
+export const EVENT_MAP_URL_MAX_LEN = 400;
+export const EVENT_RANGE_OPTIONS_KM = [1, 2, 5, 10, 25, 50] as const;
 export const EVENT_MIN_PLAYERS = 2;
 export const EVENT_MAX_PLAYERS = 100;
 export const EVENT_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 export const EVENT_TIME_REGEX = /^\d{2}:\d{2}$/;
+
+export const BUSINESS_NAME_MAX_LEN = 80;
+export const BUSINESS_DESC_MAX_LEN = 360;
+export const BUSINESS_ADDRESS_MAX_LEN = 180;
+export const BUSINESS_HOURS_MAX_LEN = 80;
+export const BUSINESS_PHONE_MAX_LEN = 24;
+export const BUSINESS_CUSTOM_CATEGORY_MAX_LEN = 40;
+export const BUSINESS_WEBSITE_MAX_LEN = 200;
+export const BUSINESS_EMAIL_MAX_LEN = 120;
+export const BUSINESS_MAX_MEDIA_ITEMS = 6;
+export const BUSINESS_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const REVIEW_COMMENT_MAX_LEN = 600;
+export const OFFER_TITLE_MAX_LEN = 80;
+export const OFFER_CODE_MAX_LEN = 32;
+
+export function mapBusinessToCommunityCategory(
+  cat: BusinessCategory,
+): CommunityCategory {
+  if (cat === 'gym') return 'fitness';
+  if (cat === 'cafe' || cat === 'restaurant' || cat === 'bakery' || cat === 'grocery') {
+    return 'food';
+  }
+  if (cat === 'electronics') return 'tech';
+  return 'neighborhood';
+}
 
 export const COMMUNITY_CATEGORIES: { value: CommunityCategory; label: string }[] = [
   { value: 'neighborhood', label: 'Neighborhood' },
@@ -45,12 +77,123 @@ export const EVENT_CATEGORIES: { value: EventCategory; label: string }[] = [
   { value: 'other', label: 'Other' },
 ];
 
+export const BUSINESS_CATEGORIES: { value: BusinessCategory; label: string }[] = [
+  { value: 'salon', label: 'Salon' },
+  { value: 'cafe', label: 'Cafe' },
+  { value: 'restaurant', label: 'Restaurant' },
+  { value: 'gym', label: 'Gym' },
+  { value: 'clinic', label: 'Clinic' },
+  { value: 'grocery', label: 'Grocery' },
+  { value: 'bakery', label: 'Bakery' },
+  { value: 'pharmacy', label: 'Pharmacy' },
+  { value: 'auto', label: 'Auto' },
+  { value: 'electronics', label: 'Electronics' },
+  { value: 'other', label: 'Others' },
+];
+
 export function getCommunityCategoryLabel(cat: CommunityCategory): string {
   return COMMUNITY_CATEGORIES.find((c) => c.value === cat)?.label ?? 'Community';
 }
 
 export function getEventCategoryLabel(cat: EventCategory): string {
   return EVENT_CATEGORIES.find((c) => c.value === cat)?.label ?? 'Activity';
+}
+
+export function getBusinessCategoryLabel(cat: BusinessCategory): string {
+  return BUSINESS_CATEGORIES.find((c) => c.value === cat)?.label ?? 'Local Business';
+}
+
+export function getBusinessCategoryDisplayLabel(
+  cat: BusinessCategory,
+  customCategory?: string,
+): string {
+  if (cat === 'other') {
+    const clean = customCategory?.trim();
+    if (clean) return clean;
+  }
+  return getBusinessCategoryLabel(cat);
+}
+
+export function normalizeAndValidateWebsite(raw?: string): string | undefined {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return undefined;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  if (candidate.length > BUSINESS_WEBSITE_MAX_LEN) {
+    throw new Error(
+      `Website URL must be ${BUSINESS_WEBSITE_MAX_LEN} characters or fewer.`,
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error('Enter a valid website URL (e.g. https://example.com).');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Website URL must start with http:// or https://.');
+  }
+  if (!parsed.hostname.includes('.')) {
+    throw new Error('Enter a valid website domain (e.g. example.com).');
+  }
+  return parsed.toString();
+}
+
+export function normalizeAndValidateEmail(raw?: string): string | undefined {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return undefined;
+  if (trimmed.length > BUSINESS_EMAIL_MAX_LEN) {
+    throw new Error(
+      `Email address must be ${BUSINESS_EMAIL_MAX_LEN} characters or fewer.`,
+    );
+  }
+  if (!BUSINESS_EMAIL_REGEX.test(trimmed)) {
+    throw new Error('Enter a valid email address (e.g. hello@business.com).');
+  }
+  return trimmed.toLowerCase();
+}
+
+export function normalizeAndValidateMapUrl(raw?: string): string | undefined {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return undefined;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  if (candidate.length > EVENT_MAP_URL_MAX_LEN) {
+    throw new Error(
+      `Map URL must be ${EVENT_MAP_URL_MAX_LEN} characters or fewer.`,
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error(
+      'Enter a valid Google Maps or map URL (e.g. https://maps.google.com/...).',
+    );
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Map URL must start with http:// or https://.');
+  }
+  if (!parsed.hostname.includes('.')) {
+    throw new Error('Enter a valid map URL domain.');
+  }
+  return parsed.toString();
+}
+
+export function isSafeHttpUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeCityKey(raw?: string): string {
+  return (raw ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 export function parseKeywordsInput(

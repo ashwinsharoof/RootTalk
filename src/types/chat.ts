@@ -45,7 +45,13 @@ export interface ChatThread {
   createdAt?: Timestamp;
 }
 
-export type MessageType = 'text' | 'photo' | 'video' | 'document' | 'sticker';
+export type MessageType =
+  | 'text'
+  | 'photo'
+  | 'video'
+  | 'document'
+  | 'sticker'
+  | 'location';
 
 export interface MessageMediaFields {
   messageType?: MessageType;
@@ -59,6 +65,10 @@ export interface MessageMediaFields {
   mediaDurationSec?: number;
   mediaChunkCount?: number;
   posterDataUrl?: string;
+  locationLat?: number;
+  locationLng?: number;
+  locationAccuracyM?: number;
+  locationLabel?: string;
 }
 
 export interface ChatMessage extends MessageMediaFields {
@@ -115,6 +125,8 @@ export interface Community {
   description: string;
   location: string;
   category: CommunityCategory;
+  channelType?: 'community' | 'business';
+  businessId?: string;
   keywords: string[];
   isPublic: boolean;
   creatorUid: string;
@@ -139,6 +151,15 @@ export interface CommunityPost {
   authorUid: string;
   authorName: string;
   text: string;
+  postType?: 'update' | 'offer';
+  offerTitle?: string;
+  offerCode?: string;
+  offerExpiry?: string;
+  photoMediaId?: string;
+  photoMimeType?: string;
+  photoFileName?: string;
+  photoWidth?: number;
+  photoHeight?: number;
   createdAt?: Timestamp;
 }
 
@@ -161,6 +182,10 @@ export interface LocalEvent {
   category: EventCategory;
   note: string;
   location: string;
+  city?: string;
+  lat?: number;
+  lng?: number;
+  mapUrl?: string;
   eventDate: string; // YYYY-MM-DD
   eventTime: string; // HH:mm
   maxPlayers: number;
@@ -187,3 +212,169 @@ export interface DirectChatPeer {
   uniqueId?: string;
   phoneNumber?: string;
 }
+
+export type CallType = 'audio' | 'video';
+
+export type CallStatus = 'ringing' | 'active' | 'declined' | 'ended' | 'missed';
+
+export interface SessionDescriptionPayload {
+  type: 'offer' | 'answer';
+  sdp: string;
+}
+
+export interface RtcIceCandidatePayload {
+  candidate: string;
+  sdpMid?: string;
+  sdpMLineIndex?: number;
+  createdAt?: Timestamp;
+}
+
+export interface CallSession {
+  id: string;
+  chatId: string;
+  callerId: string;
+  callerName: string;
+  callerUniqueId?: string;
+  calleeId: string;
+  calleeName: string;
+  callType: CallType;
+  status: CallStatus;
+  offer?: SessionDescriptionPayload;
+  answer?: SessionDescriptionPayload;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  endedAt?: Timestamp;
+}
+
+export interface IncomingCallInvite {
+  callId: string;
+  chatId: string;
+  callerId: string;
+  callerName: string;
+  callerUniqueId?: string;
+  calleeId: string;
+  callType: CallType;
+  createdAt?: Timestamp;
+}
+
+export interface ActiveCallContext {
+  role: 'caller' | 'callee';
+  chatId: string;
+  callId?: string;
+  callType: CallType;
+  peer: DirectChatPeer;
+}
+
+export type BusinessCategory =
+  | 'salon'
+  | 'cafe'
+  | 'restaurant'
+  | 'gym'
+  | 'clinic'
+  | 'grocery'
+  | 'bakery'
+  | 'auto'
+  | 'electronics'
+  | 'pharmacy'
+  | 'other';
+
+export interface BusinessMediaItem {
+  id: string;
+  mediaType: 'photo' | 'video';
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  chunkCount: number;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}
+
+export interface LocalBusiness {
+  id: string;
+  name: string;
+  category: BusinessCategory;
+  customCategory?: string;
+  description: string;
+  address: string;
+  hours?: string;
+  contactPhone?: string;
+  website?: string;
+  contactEmail?: string;
+  mediaItems?: BusinessMediaItem[];
+  keywords: string[];
+  lat: number;
+  lng: number;
+  ownerUid: string;
+  ownerName: string;
+  ownerUniqueId?: string;
+  channelId?: string;
+  ratingSum: number;
+  reviewCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface BusinessReview {
+  id: string;
+  reviewerUid: string;
+  reviewerName: string;
+  reviewerUniqueId?: string;
+  rating: number;
+  comment: string;
+  reviewerLat: number;
+  reviewerLng: number;
+  distanceMeters: number;
+  verifiedOnSite: boolean;
+  createdAt?: Timestamp;
+}
+
+export type StatusMediaType = 'photo' | 'video';
+
+export interface StatusItem {
+  id: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerUniqueId?: string;
+  mediaType: StatusMediaType;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  chunkCount: number;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  posterDataUrl?: string;
+  caption?: string;
+  quotaDate: string; // UTC YYYY-MM-DD
+  createdAt?: Timestamp;
+  expiresAt?: Timestamp;
+}
+
+export interface StatusQuota {
+  dateKey: string; // UTC YYYY-MM-DD
+  count: number;
+  updatedAt?: Timestamp;
+}
+
+export type AvailabilitySticker =
+  | 'office'
+  | 'busy'
+  | 'lunch'
+  | 'meeting'
+  | 'remote'
+  | 'focus'
+  | 'break'
+  | 'commute'
+  | 'vacation'
+  | 'custom';
+
+export interface UserAvailabilityStatus {
+  uid: string;
+  sticker: AvailabilitySticker;
+  text: string;
+  expiresAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+

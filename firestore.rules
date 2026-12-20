@@ -72,6 +72,124 @@ service cloud.firestore {
       ];
     }
 
+    function isValidBusinessCategory(cat) {
+      return cat in [
+        'salon',
+        'cafe',
+        'restaurant',
+        'gym',
+        'clinic',
+        'grocery',
+        'bakery',
+        'auto',
+        'electronics',
+        'pharmacy',
+        'other'
+      ];
+    }
+
+    function isValidLocalBusiness(data) {
+      return data.keys().hasAll([
+          'name',
+          'category',
+          'description',
+          'address',
+          'keywords',
+          'lat',
+          'lng',
+          'ownerUid',
+          'ownerName',
+          'ratingSum',
+          'reviewCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'category',
+          'customCategory',
+          'description',
+          'address',
+          'hours',
+          'contactPhone',
+          'website',
+          'contactEmail',
+          'mediaItems',
+          'keywords',
+          'lat',
+          'lng',
+          'ownerUid',
+          'ownerName',
+          'ownerUniqueId',
+          'channelId',
+          'ratingSum',
+          'reviewCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidBusinessCategory(data.category)
+        && (!('customCategory' in data) || (data.customCategory is string && data.customCategory.size() <= 40))
+        && data.description is string && data.description.size() <= 360
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 180
+        && (!('hours' in data) || (data.hours is string && data.hours.size() <= 80))
+        && (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 24))
+        && (!('website' in data) || (data.website is string && data.website.size() <= 200 && (data.website.size() == 0 || data.website.matches('^https?://.*'))))
+        && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 120 && (data.contactEmail.size() == 0 || data.contactEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'))))
+        && (!('mediaItems' in data) || (data.mediaItems is list && data.mediaItems.size() <= 6 && (data.mediaItems.size() == 0 || (data.mediaItems[0] is map && data.mediaItems[0].id is string && data.mediaItems[0].mediaType in ['photo', 'video']))))
+        && data.keywords is list && data.keywords.size() <= 8
+        && (data.keywords.size() == 0 || (data.keywords[0] is string && data.keywords[0].size() >= 1 && data.keywords[0].size() <= 24))
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && isValidId(data.ownerUid)
+        && isValidDisplayName(data.ownerName)
+        && (!('ownerUniqueId' in data) || isValidUniqueId(data.ownerUniqueId))
+        && (!('channelId' in data) || isValidId(data.channelId))
+        && data.ratingSum is int && data.ratingSum >= 0 && data.ratingSum <= 5000000
+        && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000000
+        && data.ratingSum <= data.reviewCount * 5
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessReview(data, reviewerUid) {
+      return data.keys().hasAll([
+          'reviewerUid',
+          'reviewerName',
+          'rating',
+          'comment',
+          'reviewerLat',
+          'reviewerLng',
+          'distanceMeters',
+          'verifiedOnSite',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reviewerUid',
+          'reviewerName',
+          'reviewerUniqueId',
+          'rating',
+          'comment',
+          'reviewerLat',
+          'reviewerLng',
+          'distanceMeters',
+          'verifiedOnSite',
+          'createdAt'
+        ])
+        && isValidId(data.reviewerUid)
+        && data.reviewerUid == reviewerUid
+        && data.reviewerUid == request.auth.uid
+        && isValidDisplayName(data.reviewerName)
+        && (!('reviewerUniqueId' in data) || isValidUniqueId(data.reviewerUniqueId))
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 600
+        && data.reviewerLat is number && data.reviewerLat >= -90 && data.reviewerLat <= 90
+        && data.reviewerLng is number && data.reviewerLng >= -180 && data.reviewerLng <= 180
+        && data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 200
+        && data.verifiedOnSite == true
+        && data.createdAt is timestamp;
+    }
+
     function isOwner(userId) {
       return isVerifiedUser() && request.auth.uid == userId;
     }
@@ -215,7 +333,7 @@ service cloud.firestore {
     }
 
     function hasValidOptionalMediaFields(data) {
-      return (!('messageType' in data) || data.messageType in ['text', 'photo', 'video', 'document', 'sticker'])
+      return (!('messageType' in data) || data.messageType in ['text', 'photo', 'video', 'document', 'sticker', 'location'])
         && (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() >= 1 && data.stickerId.size() <= 40 && data.stickerId.matches('^[a-z0-9\\-]+$')))
         && (!('mediaId' in data) || isValidId(data.mediaId))
         && (!('mediaMimeType' in data) || isValidMediaMimeType(data.mediaMimeType))
@@ -225,7 +343,109 @@ service cloud.firestore {
         && (!('mediaHeight' in data) || (data.mediaHeight is int && data.mediaHeight >= 1 && data.mediaHeight <= 8000))
         && (!('mediaDurationSec' in data) || ((data.mediaDurationSec is number) && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 300))
         && (!('mediaChunkCount' in data) || (data.mediaChunkCount is int && data.mediaChunkCount >= 1 && data.mediaChunkCount <= 16))
-        && (!('posterDataUrl' in data) || (data.posterDataUrl is string && data.posterDataUrl.size() <= 90000));
+        && (!('posterDataUrl' in data) || (data.posterDataUrl is string && data.posterDataUrl.size() <= 90000))
+        && (!('locationLat' in data) || (data.locationLat is number && data.locationLat >= -90 && data.locationLat <= 90))
+        && (!('locationLng' in data) || (data.locationLng is number && data.locationLng >= -180 && data.locationLng <= 180))
+        && (!('locationAccuracyM' in data) || (data.locationAccuracyM is number && data.locationAccuracyM >= 0 && data.locationAccuracyM <= 100000))
+        && (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() >= 1 && data.locationLabel.size() <= 160));
+    }
+
+    function isValidSessionDescription(desc) {
+      return desc is map
+        && desc.keys().hasAll(['type', 'sdp'])
+        && desc.keys().hasOnly(['type', 'sdp'])
+        && desc.type in ['offer', 'answer']
+        && desc.sdp is string
+        && desc.sdp.size() >= 1
+        && desc.sdp.size() <= 32000;
+    }
+
+    function isValidCallSession(data, chatId) {
+      return data.keys().hasAll([
+          'chatId',
+          'callerId',
+          'callerName',
+          'calleeId',
+          'calleeName',
+          'callType',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'chatId',
+          'callerId',
+          'callerName',
+          'callerUniqueId',
+          'calleeId',
+          'calleeName',
+          'callType',
+          'status',
+          'offer',
+          'answer',
+          'createdAt',
+          'updatedAt',
+          'endedAt'
+        ])
+        && isValidId(data.chatId)
+        && data.chatId == chatId
+        && isValidId(data.callerId)
+        && isValidId(data.calleeId)
+        && data.callerId != data.calleeId
+        && isValidDisplayName(data.callerName)
+        && isValidDisplayName(data.calleeName)
+        && (!('callerUniqueId' in data) || isValidUniqueId(data.callerUniqueId))
+        && data.callType in ['audio', 'video']
+        && data.status in ['ringing', 'active', 'declined', 'ended', 'missed']
+        && (!('offer' in data) || isValidSessionDescription(data.offer))
+        && (!('answer' in data) || isValidSessionDescription(data.answer))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('endedAt' in data) || data.endedAt is timestamp);
+    }
+
+    function isValidIceCandidate(data) {
+      return data.keys().hasAll(['candidate', 'createdAt'])
+        && data.keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'])
+        && data.candidate is string
+        && data.candidate.size() >= 1
+        && data.candidate.size() <= 2000
+        && (!('sdpMid' in data) || (data.sdpMid is string && data.sdpMid.size() <= 64))
+        && (!('sdpMLineIndex' in data) || (data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIncomingCallInvite(data, userId, callId) {
+      return data.keys().hasAll([
+          'callId',
+          'chatId',
+          'callerId',
+          'callerName',
+          'calleeId',
+          'callType',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'callId',
+          'chatId',
+          'callerId',
+          'callerName',
+          'callerUniqueId',
+          'calleeId',
+          'callType',
+          'createdAt'
+        ])
+        && isValidId(data.callId)
+        && data.callId == callId
+        && isValidId(data.chatId)
+        && isValidId(data.callerId)
+        && isValidId(data.calleeId)
+        && data.calleeId == userId
+        && data.callerId != data.calleeId
+        && isValidDisplayName(data.callerName)
+        && (!('callerUniqueId' in data) || isValidUniqueId(data.callerUniqueId))
+        && data.callType in ['audio', 'video']
+        && data.createdAt is timestamp;
     }
 
     function isValidMediaMeta(data) {
@@ -266,7 +486,11 @@ service cloud.firestore {
           'mediaHeight',
           'mediaDurationSec',
           'mediaChunkCount',
-          'posterDataUrl'
+          'posterDataUrl',
+          'locationLat',
+          'locationLng',
+          'locationAccuracyM',
+          'locationLabel'
         ])
         && isValidId(data.senderId)
         && data.senderId == request.auth.uid
@@ -347,7 +571,11 @@ service cloud.firestore {
           'mediaHeight',
           'mediaDurationSec',
           'mediaChunkCount',
-          'posterDataUrl'
+          'posterDataUrl',
+          'locationLat',
+          'locationLng',
+          'locationAccuracyM',
+          'locationLabel'
         ])
         && isValidId(data.senderId)
         && data.senderId == request.auth.uid
@@ -378,6 +606,8 @@ service cloud.firestore {
           'description',
           'location',
           'category',
+          'channelType',
+          'businessId',
           'keywords',
           'isPublic',
           'creatorUid',
@@ -392,6 +622,8 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 300
         && data.location is string && data.location.size() <= 80
         && isValidCommunityCategory(data.category)
+        && (!('channelType' in data) || data.channelType in ['community', 'business'])
+        && (!('businessId' in data) || isValidId(data.businessId))
         && data.keywords is list && data.keywords.size() <= 8
         && (data.keywords.size() == 0 || (data.keywords[0] is string && data.keywords[0].size() >= 1 && data.keywords[0].size() <= 24))
         && data.isPublic is bool
@@ -417,11 +649,34 @@ service cloud.firestore {
 
     function isValidCommunityPost(data) {
       return data.keys().hasAll(['authorUid', 'authorName', 'text', 'createdAt'])
-        && data.keys().hasOnly(['authorUid', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'authorUid',
+          'authorName',
+          'text',
+          'postType',
+          'offerTitle',
+          'offerCode',
+          'offerExpiry',
+          'photoMediaId',
+          'photoMimeType',
+          'photoFileName',
+          'photoWidth',
+          'photoHeight',
+          'createdAt'
+        ])
         && isValidId(data.authorUid)
         && data.authorUid == request.auth.uid
         && isValidDisplayName(data.authorName)
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && (!('postType' in data) || data.postType in ['update', 'offer'])
+        && (!('offerTitle' in data) || (data.offerTitle is string && data.offerTitle.size() <= 80))
+        && (!('offerCode' in data) || (data.offerCode is string && data.offerCode.size() <= 32))
+        && (!('offerExpiry' in data) || (data.offerExpiry is string && (data.offerExpiry.size() == 0 || data.offerExpiry.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && (!('photoMediaId' in data) || isValidId(data.photoMediaId))
+        && (!('photoMimeType' in data) || data.photoMimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+        && (!('photoFileName' in data) || (data.photoFileName is string && data.photoFileName.size() >= 1 && data.photoFileName.size() <= 120))
+        && (!('photoWidth' in data) || (data.photoWidth is int && data.photoWidth >= 1 && data.photoWidth <= 10000))
+        && (!('photoHeight' in data) || (data.photoHeight is int && data.photoHeight >= 1 && data.photoHeight <= 10000))
         && data.createdAt is timestamp;
     }
 
@@ -446,6 +701,10 @@ service cloud.firestore {
           'category',
           'note',
           'location',
+          'city',
+          'lat',
+          'lng',
+          'mapUrl',
           'eventDate',
           'eventTime',
           'maxPlayers',
@@ -461,6 +720,11 @@ service cloud.firestore {
         && isValidEventCategory(data.category)
         && data.note is string && data.note.size() <= 400
         && data.location is string && data.location.size() >= 1 && data.location.size() <= 120
+        && (!('city' in data) || (data.city is string && data.city.size() >= 1 && data.city.size() <= 60))
+        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && ((!('lat' in data) && !('lng' in data)) || ('lat' in data && 'lng' in data))
+        && (!('mapUrl' in data) || (data.mapUrl is string && data.mapUrl.size() >= 8 && data.mapUrl.size() <= 400 && data.mapUrl.matches('^https?://.*')))
         && data.eventDate is string && data.eventDate.size() == 10 && data.eventDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.eventTime is string && data.eventTime.size() == 5 && data.eventTime.matches('^\\d{2}:\\d{2}$')
         && data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 100
@@ -482,6 +746,94 @@ service cloud.firestore {
         && (!('uniqueId' in data) || isValidUniqueId(data.uniqueId))
         && data.role in ['host', 'player']
         && data.joinedAt is timestamp;
+    }
+
+    function currentUtcDateKey() {
+      return string(request.time.year())
+        + '-'
+        + (request.time.month() < 10 ? '0' : '')
+        + string(request.time.month())
+        + '-'
+        + (request.time.day() < 10 ? '0' : '')
+        + string(request.time.day());
+    }
+
+    function isValidStatusQuota(data, dateKey) {
+      return data.keys().hasAll(['dateKey', 'count', 'updatedAt'])
+        && data.keys().hasOnly(['dateKey', 'count', 'updatedAt'])
+        && data.dateKey is string
+        && data.dateKey == dateKey
+        && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.count is int
+        && data.count >= 1
+        && data.count <= 5
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStatusItem(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'ownerName',
+          'mediaType',
+          'mimeType',
+          'fileName',
+          'sizeBytes',
+          'chunkCount',
+          'quotaDate',
+          'createdAt',
+          'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'ownerName',
+          'ownerUniqueId',
+          'mediaType',
+          'mimeType',
+          'fileName',
+          'sizeBytes',
+          'chunkCount',
+          'width',
+          'height',
+          'durationSec',
+          'posterDataUrl',
+          'caption',
+          'quotaDate',
+          'createdAt',
+          'expiresAt'
+        ])
+        && isValidId(data.ownerUid)
+        && isValidDisplayName(data.ownerName)
+        && (!('ownerUniqueId' in data) || isValidUniqueId(data.ownerUniqueId))
+        && data.mediaType in ['photo', 'video']
+        && data.mimeType in [
+          'image/jpeg',
+          'image/png',
+          'image/webp',
+          'image/gif',
+          'video/mp4',
+          'video/webm',
+          'video/quicktime'
+        ]
+        && (
+          (data.mediaType == 'photo' && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif']) ||
+          (data.mediaType == 'video'
+            && data.mimeType in ['video/mp4', 'video/webm', 'video/quicktime']
+            && 'durationSec' in data
+            && data.durationSec is number
+            && data.durationSec > 0
+            && data.durationSec <= 30.5)
+        )
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120
+        && data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 4194304
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 16
+        && (!('width' in data) || (data.width is int && data.width >= 1 && data.width <= 10000))
+        && (!('height' in data) || (data.height is int && data.height >= 1 && data.height <= 10000))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec > 0 && data.durationSec <= 30.5))
+        && (!('posterDataUrl' in data) || (data.posterDataUrl is string && data.posterDataUrl.size() <= 90000 && data.posterDataUrl.matches('^data:image/(jpeg|webp|png);base64,.*')))
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 200))
+        && data.quotaDate is string && data.quotaDate.size() == 10 && data.quotaDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp;
     }
 
     // 1. Private User Profile, Personal Contacts, & Joined Indexes
@@ -566,6 +918,48 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(userId));
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+      }
+
+      // Daily status upload counter (enforces max 5 statuses per UTC day, non-deletable)
+      match /statusQuota/{dateKey} {
+        allow get: if isValidId(userId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isOwner(userId)
+          && dateKey == currentUtcDateKey()
+          && isValidStatusQuota(incoming(), dateKey)
+          && incoming().count == 1
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isOwner(userId)
+          && dateKey == currentUtcDateKey()
+          && isValidStatusQuota(incoming(), dateKey)
+          && incoming().count == existing().count + 1
+          && incoming().count <= 5
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      match /incomingCalls/{callId} {
+        allow get: if isValidId(userId) && isValidId(callId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(callId)
+          && isVerifiedUser()
+          && isValidIncomingCallInvite(incoming(), userId, callId)
+          && incoming().callerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/chats/$(incoming().chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.participantIds
+          && userId in get(/databases/$(database)/documents/chats/$(incoming().chatId)).data.participantIds;
+        allow update: if false;
+        allow delete: if isValidId(userId)
+          && isValidId(callId)
+          && isVerifiedUser()
+          && (
+            request.auth.uid == userId ||
+            (resource != null && request.auth.uid == existing().callerId)
+          );
       }
     }
 
@@ -743,6 +1137,142 @@ service cloud.firestore {
           allow update, delete: if false;
         }
       }
+
+      match /calls/{callId} {
+        allow get: if isValidId(chatId)
+          && isValidId(callId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow list: if isValidId(chatId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow create: if isValidId(chatId)
+          && isValidId(callId)
+          && isVerifiedUser()
+          && isValidCallSession(incoming(), chatId)
+          && incoming().callerId == request.auth.uid
+          && incoming().status == 'ringing'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && 'offer' in incoming()
+          && incoming().offer.type == 'offer'
+          && !('answer' in incoming())
+          && !('endedAt' in incoming())
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+          && incoming().calleeId in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+        allow update: if isValidId(chatId)
+          && isValidId(callId)
+          && isVerifiedUser()
+          && isValidCallSession(incoming(), chatId)
+          && (request.auth.uid == existing().callerId || request.auth.uid == existing().calleeId)
+          && incoming().chatId == existing().chatId
+          && incoming().callerId == existing().callerId
+          && incoming().callerName == existing().callerName
+          && (!('callerUniqueId' in existing()) || incoming().callerUniqueId == existing().callerUniqueId)
+          && incoming().calleeId == existing().calleeId
+          && incoming().calleeName == existing().calleeName
+          && incoming().callType == existing().callType
+          && incoming().createdAt == existing().createdAt
+          && (!('offer' in existing()) || incoming().offer == existing().offer)
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Callee answers ringing call with SDP answer
+            (
+              request.auth.uid == existing().calleeId
+              && existing().status == 'ringing'
+              && incoming().status == 'active'
+              && 'answer' in incoming()
+              && incoming().answer.type == 'answer'
+              && !('endedAt' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answer', 'updatedAt'])
+            ) ||
+            // Action: Callee declines ringing call
+            (
+              request.auth.uid == existing().calleeId
+              && existing().status == 'ringing'
+              && incoming().status == 'declined'
+              && incoming().endedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAt', 'updatedAt'])
+            ) ||
+            // Action: Caller marks unanswered ringing call as missed
+            (
+              request.auth.uid == existing().callerId
+              && existing().status == 'ringing'
+              && incoming().status == 'missed'
+              && incoming().endedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAt', 'updatedAt'])
+            ) ||
+            // Action: Either participant ends ringing or active call
+            (
+              existing().status in ['ringing', 'active']
+              && incoming().status == 'ended'
+              && incoming().endedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAt', 'updatedAt'])
+            )
+          );
+        allow delete: if false;
+
+        match /callerCandidates/{candidateId} {
+          allow get: if isValidId(chatId)
+            && isValidId(callId)
+            && isValidId(candidateId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId))
+            && (
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.callerId ||
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.calleeId
+            );
+          allow list: if isValidId(chatId)
+            && isValidId(callId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId))
+            && (
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.callerId ||
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.calleeId
+            );
+          allow create: if isValidId(chatId)
+            && isValidId(callId)
+            && isValidId(candidateId)
+            && isVerifiedUser()
+            && isValidIceCandidate(incoming())
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId))
+            && request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.callerId;
+          allow update, delete: if false;
+        }
+
+        match /calleeCandidates/{candidateId} {
+          allow get: if isValidId(chatId)
+            && isValidId(callId)
+            && isValidId(candidateId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId))
+            && (
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.callerId ||
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.calleeId
+            );
+          allow list: if isValidId(chatId)
+            && isValidId(callId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId))
+            && (
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.callerId ||
+              request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.calleeId
+            );
+          allow create: if isValidId(chatId)
+            && isValidId(callId)
+            && isValidId(candidateId)
+            && isVerifiedUser()
+            && isValidIceCandidate(incoming())
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId))
+            && request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)/calls/$(callId)).data.calleeId;
+          allow update, delete: if false;
+        }
+      }
     }
 
     // 5. Group Chats (Up to 50 members)
@@ -917,6 +1447,11 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().lastPostAt == request.time
+        && 'channelType' in incoming()
+        && incoming().channelType == 'business'
+        && 'businessId' in incoming()
+        && existsAfter(/databases/$(database)/documents/localBusinesses/$(incoming().businessId))
+        && getAfter(/databases/$(database)/documents/localBusinesses/$(incoming().businessId)).data.ownerUid == request.auth.uid
         && existsAfter(/databases/$(database)/documents/communities/$(communityId)/members/$(request.auth.uid));
       allow update: if isValidId(communityId)
         && isVerifiedUser()
@@ -1012,6 +1547,50 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/communities/$(communityId))
           && get(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid == request.auth.uid;
       }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(communityId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.isPublic == true;
+        allow list: if false;
+        allow create: if isValidId(communityId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && isValidMediaMeta(incoming())
+          && incoming().mimeType in ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/communities/$(communityId))
+          && get(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid == request.auth.uid;
+        allow update, delete: if false;
+
+        match /chunks/{chunkIndex} {
+          allow get: if isValidId(communityId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/communities/$(communityId))
+            && get(/databases/$(database)/documents/communities/$(communityId)).data.isPublic == true;
+          allow list: if isValidId(communityId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/communities/$(communityId))
+            && get(/databases/$(database)/documents/communities/$(communityId)).data.isPublic == true;
+          allow create: if isValidId(communityId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && isValidMediaChunk(incoming(), chunkIndex)
+            && exists(/databases/$(database)/documents/communities/$(communityId))
+            && get(/databases/$(database)/documents/communities/$(communityId)).data.creatorUid == request.auth.uid
+            && (
+              (exists(/databases/$(database)/documents/communities/$(communityId)/media/$(mediaId))
+                && get(/databases/$(database)/documents/communities/$(communityId)/media/$(mediaId)).data.ownerUid == request.auth.uid) ||
+              (existsAfter(/databases/$(database)/documents/communities/$(communityId)/media/$(mediaId))
+                && getAfter(/databases/$(database)/documents/communities/$(communityId)/media/$(mediaId)).data.ownerUid == request.auth.uid)
+            );
+          allow update, delete: if false;
+        }
+      }
     }
 
     // 7. Playo-Style Category Events
@@ -1025,6 +1604,8 @@ service cloud.firestore {
       allow create: if isValidId(eventId)
         && isVerifiedUser()
         && isValidLocalEvent(incoming())
+        && 'city' in incoming()
+        && 'mapUrl' in incoming()
         && incoming().hostUid == request.auth.uid
         && incoming().status == 'open'
         && incoming().participantCount == 1
@@ -1058,7 +1639,7 @@ service cloud.firestore {
           // Action: Host edits event details
           (
             request.auth.uid == existing().hostUid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'note', 'location', 'eventDate', 'eventTime', 'maxPlayers', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'note', 'location', 'city', 'lat', 'lng', 'mapUrl', 'eventDate', 'eventTime', 'maxPlayers', 'updatedAt'])
             && incoming().maxPlayers >= existing().participantCount
           ) ||
           // Action: Host cancels event (terminal state)
@@ -1113,6 +1694,218 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantCount
             == get(/databases/$(database)/documents/events/$(eventId)).data.participantCount - 1;
       }
+    }
+
+    // 8. Location-Anchored Local Businesses & On-Site GPS-Verified Reviews
+    match /localBusinesses/{businessId} {
+      allow get: if isValidId(businessId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(businessId)
+        && isVerifiedUser()
+        && isValidLocalBusiness(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && 'contactPhone' in incoming()
+        && incoming().contactPhone is string
+        && incoming().contactPhone.size() >= 5
+        && (incoming().category != 'other' || ('customCategory' in incoming() && incoming().customCategory is string && incoming().customCategory.size() >= 1))
+        && incoming().ratingSum == 0
+        && incoming().reviewCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(businessId)
+        && isVerifiedUser()
+        && isValidLocalBusiness(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Owner edits business metadata, links channel, or attaches uploaded photos/videos (coordinates immutable after listing)
+          (
+            request.auth.uid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'customCategory', 'description', 'address', 'hours', 'contactPhone', 'website', 'contactEmail', 'mediaItems', 'channelId', 'keywords', 'updatedAt'])
+            && incoming().lat == existing().lat
+            && incoming().lng == existing().lng
+            && incoming().ratingSum == existing().ratingSum
+            && incoming().reviewCount == existing().reviewCount
+            && (incoming().category != 'other' || ('customCategory' in incoming() && incoming().customCategory is string && incoming().customCategory.size() >= 1))
+          ) ||
+          // Action: Verified user adds an on-site review (atomic review doc create)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'reviewCount', 'updatedAt'])
+            && incoming().reviewCount == existing().reviewCount + 1
+            && !exists(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid))
+            && incoming().ratingSum == existing().ratingSum + getAfter(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid)).data.rating
+          ) ||
+          // Action: Reviewer deletes their own review (atomic review doc delete)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'reviewCount', 'updatedAt'])
+            && incoming().reviewCount == existing().reviewCount - 1
+            && exists(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid))
+            && incoming().ratingSum == existing().ratingSum - get(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid)).data.rating
+          )
+        );
+      allow delete: if false;
+
+      match /reviews/{reviewerUid} {
+        allow get: if isValidId(businessId) && isValidId(reviewerUid) && isVerifiedUser();
+        allow list: if isValidId(businessId) && isVerifiedUser();
+        allow create: if isValidId(businessId)
+          && isValidId(reviewerUid)
+          && isVerifiedUser()
+          && isValidBusinessReview(incoming(), reviewerUid)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/localBusinesses/$(businessId))
+          && math.abs(incoming().reviewerLat - get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.lat) <= 0.003
+          && math.abs(incoming().reviewerLng - get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.lng) <= 0.006
+          && getAfter(/databases/$(database)/documents/localBusinesses/$(businessId)).data.reviewCount
+            == get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.reviewCount + 1
+          && getAfter(/databases/$(database)/documents/localBusinesses/$(businessId)).data.ratingSum
+            == get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.ratingSum + incoming().rating;
+        allow update: if false;
+        allow delete: if isValidId(businessId)
+          && isValidId(reviewerUid)
+          && isVerifiedUser()
+          && reviewerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/localBusinesses/$(businessId))
+          && getAfter(/databases/$(database)/documents/localBusinesses/$(businessId)).data.reviewCount
+            == get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.reviewCount - 1
+          && getAfter(/databases/$(database)/documents/localBusinesses/$(businessId)).data.ratingSum
+            == get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.ratingSum - existing().rating;
+      }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(businessId) && isValidId(mediaId) && isVerifiedUser();
+        allow list: if false;
+        allow create: if isValidId(businessId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && isValidMediaMeta(incoming())
+          && incoming().mimeType in [
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+            'image/gif',
+            'video/mp4',
+            'video/webm',
+            'video/quicktime'
+          ]
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/localBusinesses/$(businessId))
+          && get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.ownerUid == request.auth.uid;
+        allow update, delete: if false;
+
+        match /chunks/{chunkIndex} {
+          allow get: if isValidId(businessId) && isValidId(mediaId) && isVerifiedUser();
+          allow list: if isValidId(businessId) && isValidId(mediaId) && isVerifiedUser();
+          allow create: if isValidId(businessId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && isValidMediaChunk(incoming(), chunkIndex)
+            && exists(/databases/$(database)/documents/localBusinesses/$(businessId))
+            && get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.ownerUid == request.auth.uid
+            && (
+              (exists(/databases/$(database)/documents/localBusinesses/$(businessId)/media/$(mediaId))
+                && get(/databases/$(database)/documents/localBusinesses/$(businessId)/media/$(mediaId)).data.ownerUid == request.auth.uid) ||
+              (existsAfter(/databases/$(database)/documents/localBusinesses/$(businessId)/media/$(mediaId))
+                && getAfter(/databases/$(database)/documents/localBusinesses/$(businessId)/media/$(mediaId)).data.ownerUid == request.auth.uid)
+            );
+          allow update, delete: if false;
+        }
+      }
+    }
+
+    // 9. 12-Hour Status Updates (Photo & <=30s Video, max 5 uploads/day)
+    match /statuses/{statusId} {
+      allow get: if isValidId(statusId)
+        && isVerifiedUser()
+        && resource != null
+        && (existing().ownerUid == request.auth.uid || existing().expiresAt > request.time);
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(statusId)
+        && isVerifiedUser()
+        && isValidStatusItem(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().quotaDate == currentUtcDateKey()
+        && incoming().createdAt == request.time
+        && incoming().expiresAt >= request.time + duration.value(11 * 60 + 45, 'm')
+        && incoming().expiresAt <= request.time + duration.value(12 * 60 + 15, 'm')
+        && (
+          (
+            !exists(/databases/$(database)/documents/users/$(request.auth.uid)/statusQuota/$(incoming().quotaDate))
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/statusQuota/$(incoming().quotaDate))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/statusQuota/$(incoming().quotaDate)).data.count == 1
+          ) || (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)/statusQuota/$(incoming().quotaDate))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)/statusQuota/$(incoming().quotaDate)).data.count < 5
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/statusQuota/$(incoming().quotaDate)).data.count
+              == get(/databases/$(database)/documents/users/$(request.auth.uid)/statusQuota/$(incoming().quotaDate)).data.count + 1
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(statusId)
+        && isVerifiedUser()
+        && resource != null
+        && existing().ownerUid == request.auth.uid;
+
+      match /chunks/{chunkIndex} {
+        allow get: if isValidId(statusId) && isVerifiedUser();
+        allow list: if isValidId(statusId) && isVerifiedUser();
+        allow create: if isValidId(statusId)
+          && isVerifiedUser()
+          && isValidMediaChunk(incoming(), chunkIndex)
+          && (
+            (exists(/databases/$(database)/documents/statuses/$(statusId))
+              && get(/databases/$(database)/documents/statuses/$(statusId)).data.ownerUid == request.auth.uid) ||
+            (existsAfter(/databases/$(database)/documents/statuses/$(statusId))
+              && getAfter(/databases/$(database)/documents/statuses/$(statusId)).data.ownerUid == request.auth.uid)
+          );
+        allow update: if false;
+        allow delete: if isValidId(statusId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/statuses/$(statusId))
+          && get(/databases/$(database)/documents/statuses/$(statusId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // 10. Slack-Style Availability Status (sticker + label + optional expiry, zero PII)
+    function isValidUserAvailability(data, targetUid) {
+      return data.keys().hasAll(['uid', 'sticker', 'text', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'sticker', 'text', 'expiresAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == targetUid
+        && data.sticker in [
+          'office',
+          'busy',
+          'lunch',
+          'meeting',
+          'remote',
+          'focus',
+          'break',
+          'commute',
+          'vacation',
+          'custom'
+        ]
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 50
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    match /userStatuses/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create, update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAvailability(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (!('expiresAt' in incoming()) || (
+          incoming().expiresAt > request.time
+          && incoming().expiresAt <= request.time + duration.value(366, 'd')
+        ));
+      allow delete: if isValidId(userId) && isOwner(userId);
     }
   }
 }

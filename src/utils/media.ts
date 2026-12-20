@@ -282,6 +282,50 @@ export async function prepareVideoFile(file: File): Promise<PreparedMedia> {
   };
 }
 
+export const STATUS_MAX_VIDEO_DURATION_SEC = 30;
+export const STATUS_MAX_DAILY_COUNT = 5;
+export const STATUS_LIFETIME_HOURS = 12;
+export const STATUS_CAPTION_MAX_LEN = 200;
+
+export async function prepareStatusVideoFile(file: File): Promise<PreparedMedia> {
+  if (!ALLOWED_VIDEO_MIMES.has(file.type)) {
+    throw new Error('Select an MP4, WebM, or MOV video clip.');
+  }
+  if (file.size > MAX_VIDEO_BYTES) {
+    throw new Error('Status video must be 4 MB or smaller.');
+  }
+
+  const meta = await extractVideoMetadata(file);
+  if (!meta.durationSec || meta.durationSec <= 0) {
+    throw new Error(
+      'Could not verify video duration. Please pick a standard MP4 or WebM clip under 30 seconds.',
+    );
+  }
+  if (meta.durationSec > STATUS_MAX_VIDEO_DURATION_SEC + 0.5) {
+    throw new Error(
+      `Status videos must be 30 seconds or shorter (selected video is ${Math.ceil(meta.durationSec)}s).`,
+    );
+  }
+
+  const base64 = await blobToBase64(file);
+  const chunks = sliceIntoChunks(base64);
+  if (chunks.length < 1 || chunks.length > MAX_MEDIA_CHUNKS) {
+    throw new Error('Video clip is too large. Try a shorter clip under 30 seconds.');
+  }
+
+  return {
+    blob: file,
+    mimeType: file.type,
+    fileName: sanitizeFileName(file.name, 'status.mp4'),
+    width: meta.width > 0 ? meta.width : undefined,
+    height: meta.height > 0 ? meta.height : undefined,
+    durationSec: Math.min(STATUS_MAX_VIDEO_DURATION_SEC, meta.durationSec),
+    posterDataUrl: meta.posterDataUrl,
+    chunks,
+    totalBytes: file.size,
+  };
+}
+
 export function base64ToBlobUrl(base64: string, mimeType: string): string {
   const byteChars = atob(base64);
   const chunkSize = 8192;

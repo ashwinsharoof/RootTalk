@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   limit,
@@ -10,15 +10,20 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowLeft,
+  Camera,
   Check,
   Copy,
+  ImagePlus,
   MessageSquare,
+  Phone,
   Search,
   Send,
   Share2,
+  SmilePlus,
   Trash2,
   UserPlus,
   Users,
+  Video,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
@@ -29,20 +34,42 @@ import {
   sendChatMessage,
 } from '../services/chatService';
 import {
+  sendDirectLocationMessage,
+  type LocationPayload,
+} from '../services/locationService';
+import {
   sendDirectMediaMessage,
   sendDirectStickerMessage,
 } from '../services/mediaService';
+import {
+  isAvailabilityActive,
+  observeAllUserAvailabilities,
+} from '../services/availabilityService';
+import {
+  getUtcDateKey,
+  isStatusActive,
+  loadViewedStatusIds,
+  observeActiveStatuses,
+  observeTodayStatusQuota,
+  saveViewedStatusIds,
+} from '../services/statusService';
 import type {
+  CallType,
   ChatMessage,
   ChatThread,
   Contact,
   DirectChatPeer,
+  StatusItem,
+  StatusMediaType,
+  UserAvailabilityStatus,
   UserProfile,
 } from '../types/chat';
 import {
   prepareDocumentFile,
   preparePhotoFile,
   prepareVideoFile,
+  STATUS_LIFETIME_HOURS,
+  STATUS_MAX_DAILY_COUNT,
 } from '../utils/media';
 import {
   formatRelativeDate,
@@ -52,8 +79,15 @@ import {
   MESSAGE_MAX_LEN,
 } from '../utils/userId';
 import { AddContactModal } from './AddContactModal';
+import { AvailabilityBadge } from './AvailabilityBadge';
 import { ChatAttachmentBar } from './ChatAttachmentBar';
 import { ChatMediaBubble, PhotoLightboxModal } from './ChatMediaBubble';
+import { LocationMapBubble } from './LocationMapBubble';
+import { LocationPickerModal } from './LocationPickerModal';
+import { SetAvailabilityModal } from './SetAvailabilityModal';
+import { StatusComposerModal } from './StatusComposerModal';
+import { StatusSidebarPanel } from './StatusSidebarPanel';
+import { StatusViewerModal, type StatusUserGroup } from './StatusViewerModal';
 
 type ActivePeer = DirectChatPeer;
 
@@ -67,6 +101,7 @@ interface ChatWorkspaceProps {
   onPendingPeerConsumed: () => void;
   onTotalUnreadChange?: (count: number) => void;
   onMobileThreadOpenChange?: (isOpen: boolean) => void;
+  onStartCall?: (peer: DirectChatPeer, callType: CallType) => void;
 }
 
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
@@ -79,8 +114,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onPendingPeerConsumed,
   onTotalUnreadChange,
   onMobileThreadOpenChange,
+  onStartCall,
 }) => {
-  const [sidebarTab, setSidebarTab] = useState<'chats' | 'contacts'>('chats');
+  const [sidebarTab, setSidebarTab] = useState<'chats' | 'status' | 'contacts'>('chats');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [chatsLoaded, setChatsLoaded] = useState<boolean>(false);
@@ -100,9 +136,185 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   } | null>(null);
   const [savingPeerContact, setSavingPeerContact] = useState<boolean>(false);
   const [copiedOwnId, setCopiedOwnId] = useState<boolean>(false);
+  const [isLocationPickerOpen, setIsLocationPickerOpen] =
+    useState<boolean>(false);
+  const [rawStatuses, setRawStatuses] = useState<StatusItem[]>([]);
+  const [statusesLoaded, setStatusesLoaded] = useState<boolean>(false);
+  const [todayUtcKey, setTodayUtcKey] = useState<string>(() => getUtcDateKey());
+  const [todayStatusCount, setTodayStatusCount] = useState<number>(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [viewedStatusIds, setViewedStatusIds] = useState<Set<string>>(() =>
+    loadViewedStatusIds(myProfile.uid),
+  );
+  const [isStatusComposerOpen, setIsStatusComposerOpen] = useState<boolean>(false);
+  const [statusComposerPickType, setStatusComposerPickType] =
+    useState<StatusMediaType | null>(null);
+  const [viewerOwnerUid, setViewerOwnerUid] = useState<string | null>(null);
+  const [availabilities, setAvailabilities] = useState<
+    Map<string, UserAvailabilityStatus>
+  >(() => new Map());
+  const [isAvailabilityOpen, setIsAvailabilityOpen] = useState<boolean>(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const uid = myProfile.uid;
+
+  useEffect(() => {
+    const unsub = observeAllUserAvailabilities((map) => {
+      setAvailabilities(map);
+    });
+    return unsub;
+  }, []);
+
+  const getActiveAvailability = useCallback(
+    (targetUid: string): UserAvailabilityStatus | null => {
+      const entry = availabilities.get(targetUid);
+      return isAvailabilityActive(entry, nowMs) ? entry : null;
+    },
+    [availabilities, nowMs],
+  );
+
+  const myAvailability = getActiveAvailability(uid);
+
+  useEffect(() => {
+    setViewedStatusIds(loadViewedStatusIds(uid));
+  }, [uid]);
+
+  useEffect(() => {
+    const tick = window.setInterval(() => {
+      setNowMs(Date.now());
+      const nextKey = getUtcDateKey();
+      setTodayUtcKey((prev) => (prev === nextKey ? prev : nextKey));
+    }, 30000);
+    return () => window.clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
+    const unsub = observeActiveStatuses((items) => {
+      setRawStatuses(items);
+      setStatusesLoaded(true);
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    const unsub = observeTodayStatusQuota(uid, todayUtcKey, (count) => {
+      setTodayStatusCount(count);
+    });
+    return unsub;
+  }, [uid, todayUtcKey]);
+
+  const handleMarkStatusViewed = useCallback(
+    (statusId: string) => {
+      setViewedStatusIds((prev) => {
+        if (prev.has(statusId)) return prev;
+        const next = new Set(prev);
+        next.add(statusId);
+        saveViewedStatusIds(uid, next);
+        return next;
+      });
+    },
+    [uid],
+  );
+
+  const handleOpenStatusComposer = useCallback((pickType?: StatusMediaType) => {
+    setStatusComposerPickType(pickType ?? null);
+    setIsStatusComposerOpen(true);
+  }, []);
+
+  const visibleOwnerUids = useMemo(() => {
+    const set = new Set<string>([uid]);
+    for (const c of contacts) set.add(c.contactUid);
+    for (const ch of chats) {
+      for (const pid of ch.participantIds) set.add(pid);
+    }
+    return set;
+  }, [uid, contacts, chats]);
+
+  const { myStatusGroup, otherStatusGroups, allStatusGroups, unseenStatusGroupCount } =
+    useMemo(() => {
+      const grouped = new Map<string, StatusItem[]>();
+      for (const item of rawStatuses) {
+        if (!isStatusActive(item, nowMs)) continue;
+        if (!visibleOwnerUids.has(item.ownerUid)) continue;
+        const arr = grouped.get(item.ownerUid) ?? [];
+        arr.push(item);
+        grouped.set(item.ownerUid, arr);
+      }
+
+      const toGroup = (ownerUid: string, items: StatusItem[]): StatusUserGroup => {
+        const sorted = [...items].sort((a, b) => {
+          const ta = a.createdAt?.toMillis() ?? 0;
+          const tb = b.createdAt?.toMillis() ?? 0;
+          return ta - tb;
+        });
+        const contactMatch = contacts.find((c) => c.contactUid === ownerUid);
+        const displayName =
+          ownerUid === uid
+            ? myProfile.displayName
+            : (contactMatch?.nickname ?? sorted[sorted.length - 1].ownerName);
+        const latest = sorted[sorted.length - 1];
+        return {
+          ownerUid,
+          ownerName: displayName,
+          ownerUniqueId: latest.ownerUniqueId,
+          items: sorted,
+          hasUnseen: ownerUid !== uid && sorted.some((s) => !viewedStatusIds.has(s.id)),
+          isMe: ownerUid === uid,
+        };
+      };
+
+      const mineItems = grouped.get(uid);
+      const mine = mineItems && mineItems.length > 0 ? toGroup(uid, mineItems) : null;
+      const term = searchTerm.trim().toLowerCase();
+
+      const others: StatusUserGroup[] = [];
+      for (const [ownerUid, items] of grouped.entries()) {
+        if (ownerUid === uid) continue;
+        const group = toGroup(ownerUid, items);
+        if (
+          term &&
+          !group.ownerName.toLowerCase().includes(term) &&
+          !group.items.some((s) => (s.caption ?? '').toLowerCase().includes(term))
+        ) {
+          continue;
+        }
+        others.push(group);
+      }
+
+      others.sort((a, b) => {
+        if (a.hasUnseen !== b.hasUnseen) return a.hasUnseen ? -1 : 1;
+        const ta = a.items[a.items.length - 1].createdAt?.toMillis() ?? 0;
+        const tb = b.items[b.items.length - 1].createdAt?.toMillis() ?? 0;
+        return tb - ta;
+      });
+
+      const all: StatusUserGroup[] = [];
+      if (mine) all.push(mine);
+      for (const g of others) all.push(g);
+
+      const unseenCount = others.filter((g) => g.hasUnseen).length;
+      return {
+        myStatusGroup: mine,
+        otherStatusGroups: others,
+        allStatusGroups: all,
+        unseenStatusGroupCount: unseenCount,
+      };
+    }, [rawStatuses, nowMs, visibleOwnerUids, contacts, uid, myProfile.displayName, viewedStatusIds, searchTerm]);
+
+  const handleReplyFromStatus = useCallback(
+    async (peer: DirectChatPeer) => {
+      setViewerOwnerUid(null);
+      setSidebarTab('chats');
+      try {
+        await ensureChatThread(myProfile, peer);
+        setActivePeer(peer);
+        setSendError('');
+      } catch (err) {
+        setSendError(err instanceof Error ? err.message : 'Unable to start chat.');
+      }
+    },
+    [myProfile],
+  );
 
   useEffect(() => {
     const chatsPath = 'chats';
@@ -403,6 +615,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   };
 
+  const handleSendLocation = async (payload: LocationPayload) => {
+    if (!activePeer) return;
+    setSendError('');
+    await sendDirectLocationMessage(myProfile, activePeer, payload);
+  };
+
   const handleSaveUnknownPeer = async () => {
     if (!activePeer || savingPeerContact) return;
     setSavingPeerContact(true);
@@ -478,7 +696,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F4F6F7] px-3.5 py-2.5">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-[#0E1C21] truncate">
                 {myProfile.displayName}
               </div>
@@ -488,6 +706,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   {myProfile.uniqueId}
                 </span>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsAvailabilityOpen(true)}
+                className="mt-1.5 max-w-full inline-flex items-center cursor-pointer hover:opacity-85 transition-opacity"
+                aria-label="Set your availability status"
+              >
+                {myAvailability ? (
+                  <AvailabilityBadge status={myAvailability} nowMs={nowMs} compact />
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#526068] hover:text-[#C94626]">
+                    <SmilePlus className="w-3.5 h-3.5 text-[#C94626]" />
+                    Set status (in office, busy, lunch)
+                  </span>
+                )}
+              </button>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -521,46 +754,76 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search chats or contacts"
+              placeholder="Search chats, status, or contacts"
               className="w-full min-h-[42px] pl-10 pr-4 rounded-full bg-[#F4F6F7] border border-transparent focus:bg-white focus:border-[#C94626] focus:outline-none text-sm text-[#0E1C21] placeholder:text-[#64747C] transition-colors"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F6F7] rounded-full">
+          <div className="grid grid-cols-3 gap-1 p-1 bg-[#F4F6F7] rounded-full">
             <button
               type="button"
               onClick={() => setSidebarTab('chats')}
-              className={`min-h-[38px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`min-h-[38px] px-1 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all cursor-pointer ${
                 sidebarTab === 'chats'
                   ? 'bg-white text-[#0E1C21] shadow-sm'
                   : 'text-[#64747C] hover:text-[#0E1C21]'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
+              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
               <span>Chats</span>
               {totalUnreadCount > 0 && (
-                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#C94626] text-white font-mono tabular-nums text-[11px] font-bold inline-flex items-center justify-center">
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-[#C94626] text-white font-mono tabular-nums text-[10px] font-bold inline-flex items-center justify-center">
                   {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                 </span>
               )}
             </button>
             <button
               type="button"
+              onClick={() => setSidebarTab('status')}
+              className={`min-h-[38px] px-1 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all cursor-pointer ${
+                sidebarTab === 'status'
+                  ? 'bg-white text-[#0E1C21] shadow-sm'
+                  : 'text-[#64747C] hover:text-[#0E1C21]'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5 shrink-0" />
+              <span>Status</span>
+              {unseenStatusGroupCount > 0 && (
+                <span
+                  aria-label={`${unseenStatusGroupCount} unseen status updates`}
+                  className="w-2 h-2 rounded-full bg-[#C94626] shrink-0"
+                />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setSidebarTab('contacts')}
-              className={`min-h-[38px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`min-h-[38px] px-1 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all cursor-pointer ${
                 sidebarTab === 'contacts'
                   ? 'bg-white text-[#0E1C21] shadow-sm'
                   : 'text-[#64747C] hover:text-[#0E1C21]'
               }`}
             >
-              <Users className="w-3.5 h-3.5" />
-              Contacts ({contacts.length})
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>Contacts</span>
             </button>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-2 sm:px-3 pb-24 lg:pb-3 space-y-0.5">
-          {sidebarTab === 'chats' ? (
+          {sidebarTab === 'status' ? (
+            <StatusSidebarPanel
+              myDisplayName={myProfile.displayName}
+              myGroup={myStatusGroup}
+              otherGroups={otherStatusGroups}
+              statusesLoaded={statusesLoaded}
+              todayCount={todayStatusCount}
+              nowMs={nowMs}
+              searchTerm={searchTerm}
+              onOpenComposer={handleOpenStatusComposer}
+              onOpenViewer={(ownerUid) => setViewerOwnerUid(ownerUid)}
+            />
+          ) : sidebarTab === 'chats' ? (
             !chatsLoaded ? (
               <div className="p-6 text-xs text-[#64747C]">
                 Loading conversations...
@@ -620,6 +883,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           {formatRelativeDate(chat.lastMessageAt)}
                         </span>
                       </div>
+                      {(() => {
+                        const peerAvail = getActiveAvailability(peer.uid);
+                        return peerAvail ? (
+                          <div className="mt-0.5">
+                            <AvailabilityBadge
+                              status={peerAvail}
+                              nowMs={nowMs}
+                              compact
+                            />
+                          </div>
+                        ) : null;
+                      })()}
                       <div className="flex items-center justify-between gap-2 mt-0.5">
                         <p
                           className={`text-xs truncate ${
@@ -704,9 +979,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     <div className="text-sm font-semibold text-[#0E1C21] truncate">
                       {contact.nickname}
                     </div>
-                    <div className="text-xs font-mono tabular-nums text-[#64747C] truncate mt-0.5">
-                      {getPeerSubtitle(contact)}
-                    </div>
+                    {(() => {
+                      const contactAvail = getActiveAvailability(contact.contactUid);
+                      return contactAvail ? (
+                        <div className="mt-0.5">
+                          <AvailabilityBadge
+                            status={contactAvail}
+                            nowMs={nowMs}
+                            compact
+                          />
+                        </div>
+                      ) : (
+                        <div className="text-xs font-mono tabular-nums text-[#64747C] truncate mt-0.5">
+                          {getPeerSubtitle(contact)}
+                        </div>
+                      );
+                    })()}
                   </div>
                   {unread > 0 && (
                     <span
@@ -757,22 +1045,61 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <h2 className="font-display text-base font-bold text-white truncate">
                     {activePeer.displayName}
                   </h2>
-                  <div className="text-[11px] font-mono tabular-nums text-white/75 truncate">
-                    {getPeerSubtitle(activePeer)}
-                  </div>
+                  {(() => {
+                    const activeAvail = getActiveAvailability(activePeer.uid);
+                    return activeAvail ? (
+                      <div className="mt-0.5">
+                        <AvailabilityBadge
+                          status={activeAvail}
+                          nowMs={nowMs}
+                          variant="dark"
+                          compact
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-[11px] font-mono tabular-nums text-white/75 truncate">
+                        {getPeerSubtitle(activePeer)}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
-              {!activePeerIsSaved && (
-                <button
-                  type="button"
-                  disabled={savingPeerContact}
-                  onClick={() => void handleSaveUnknownPeer()}
-                  className="min-h-[38px] px-4 rounded-full bg-white text-[#0B1A1F] hover:bg-[#F4F6F7] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-colors"
-                >
-                  {savingPeerContact ? 'Saving...' : 'Save Contact'}
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {onStartCall && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onStartCall(activePeer, 'audio')}
+                      aria-label={`Audio call ${activePeer.displayName}`}
+                      title="Audio call"
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white text-[#0B1A1F] hover:bg-[#F4F6F7] flex items-center justify-center shadow-sm cursor-pointer transition-colors"
+                    >
+                      <Phone className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStartCall(activePeer, 'video')}
+                      aria-label={`Video call ${activePeer.displayName}`}
+                      title="Video call"
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white text-[#0B1A1F] hover:bg-[#F4F6F7] flex items-center justify-center shadow-sm cursor-pointer transition-colors"
+                    >
+                      <Video className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
+
+                {!activePeerIsSaved && (
+                  <button
+                    type="button"
+                    disabled={savingPeerContact}
+                    onClick={() => void handleSaveUnknownPeer()}
+                    className="min-h-[38px] px-3.5 sm:px-4 rounded-full bg-white text-[#0B1A1F] hover:bg-[#F4F6F7] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-colors"
+                  >
+                    {savingPeerContact ? 'Saving...' : 'Save Contact'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="bg-[#4B565D] text-white shrink-0 px-4 sm:px-6 pt-1.5 pb-5 flex items-center justify-between gap-2 text-xs font-medium">
@@ -802,10 +1129,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     const isMine = msg.senderId === uid;
                     const msgType = msg.messageType ?? 'text';
                     const isSticker = msgType === 'sticker';
+                    const isLocation =
+                      msgType === 'location' &&
+                      typeof msg.locationLat === 'number' &&
+                      typeof msg.locationLng === 'number';
                     const isMedia =
                       msgType === 'photo' ||
                       msgType === 'video' ||
                       msgType === 'document';
+                    const isFramedBubble = isMedia || isLocation;
                     return (
                       <div
                         key={msg.id}
@@ -837,14 +1169,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         ) : (
                           <div
                             className={`max-w-[82%] sm:max-w-[68%] ${
-                              isMedia ? 'p-1.5' : 'px-4 py-2.5'
+                              isFramedBubble ? 'p-1.5' : 'px-4 py-2.5'
                             } rounded-3xl ${
                               isMine
                                 ? 'bg-[#4B565D] text-white rounded-br-md shadow-xs'
                                 : 'bg-[#F4F6F7] text-[#0E1C21] rounded-bl-md'
                             }`}
                           >
-                            {isMedia && activeChatId ? (
+                            {isLocation ? (
+                              <LocationMapBubble
+                                lat={msg.locationLat!}
+                                lng={msg.locationLng!}
+                                label={msg.locationLabel}
+                                accuracyM={msg.locationAccuracyM}
+                                isMine={isMine}
+                              />
+                            ) : isMedia && activeChatId ? (
                               <ChatMediaBubble
                                 scope="chats"
                                 parentId={activeChatId}
@@ -861,7 +1201,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             )}
                             <div
                               className={`mt-1 ${
-                                isMedia ? 'px-1.5 pb-0.5' : ''
+                                isFramedBubble ? 'px-1.5 pb-0.5' : ''
                               } text-[11px] font-mono tabular-nums text-right ${
                                 isMine ? 'text-white/80' : 'text-[#64747C]'
                               }`}
@@ -915,6 +1255,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         void handleSendMedia('document', file)
                       }
                       onPickSticker={(id) => void handleSendSticker(id)}
+                      onPickLocation={() => setIsLocationPickerOpen(true)}
                     />
                     <textarea
                       rows={1}
@@ -938,6 +1279,47 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </form>
             </div>
           </>
+        ) : sidebarTab === 'status' ? (
+          <div className="flex-1 flex items-center justify-center p-8 text-center">
+            <div className="max-w-sm space-y-4">
+              <div className="w-14 h-14 rounded-2xl rt-topo-surface flex items-center justify-center text-[#EC6A4A] mx-auto shadow-sm">
+                <Camera className="w-6 h-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="font-display text-xl font-bold text-[#0E1C21]">
+                  12-Hour Status Updates
+                </h2>
+                <p className="text-sm text-[#526068] leading-relaxed">
+                  Share a photo or up to 30-second video visible for{' '}
+                  {STATUS_LIFETIME_HOURS} hours. Daily limit:{' '}
+                  <span className="font-mono tabular-nums font-semibold text-[#0E1C21]">
+                    {todayStatusCount}/{STATUS_MAX_DAILY_COUNT}
+                  </span>{' '}
+                  used today.
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={todayStatusCount >= STATUS_MAX_DAILY_COUNT}
+                  onClick={() => handleOpenStatusComposer('photo')}
+                  className="min-h-[42px] px-5 rounded-full bg-[#C94626] hover:bg-[#B23B1E] disabled:opacity-45 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  Post Photo
+                </button>
+                <button
+                  type="button"
+                  disabled={todayStatusCount >= STATUS_MAX_DAILY_COUNT}
+                  onClick={() => handleOpenStatusComposer('video')}
+                  className="min-h-[42px] px-5 rounded-full bg-white border border-[#E4E8EB] hover:border-[#C94626]/40 disabled:opacity-45 text-[#0E1C21] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                >
+                  <Video className="w-4 h-4 text-[#C94626]" />
+                  30s Video
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="flex-1 flex items-center justify-center p-8 text-center">
             <div className="max-w-sm space-y-4">
@@ -978,6 +1360,48 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         url={previewPhoto?.url ?? null}
         fileName={previewPhoto?.fileName}
         onClose={() => setPreviewPhoto(null)}
+      />
+
+      <StatusComposerModal
+        isOpen={isStatusComposerOpen}
+        myProfile={myProfile}
+        todayCount={todayStatusCount}
+        initialPickType={statusComposerPickType}
+        onClose={() => {
+          setIsStatusComposerOpen(false);
+          setStatusComposerPickType(null);
+        }}
+        onUploaded={() => {
+          setSidebarTab('status');
+        }}
+      />
+
+      {viewerOwnerUid && allStatusGroups.length > 0 && (
+        <StatusViewerModal
+          groups={allStatusGroups}
+          initialGroupUid={viewerOwnerUid}
+          myUid={uid}
+          nowMs={nowMs}
+          onClose={() => setViewerOwnerUid(null)}
+          onMarkViewed={handleMarkStatusViewed}
+          onReply={(peer) => void handleReplyFromStatus(peer)}
+        />
+      )}
+
+      {activePeer && (
+        <LocationPickerModal
+          isOpen={isLocationPickerOpen}
+          recipientLabel={activePeer.displayName}
+          onClose={() => setIsLocationPickerOpen(false)}
+          onSendLocation={handleSendLocation}
+        />
+      )}
+
+      <SetAvailabilityModal
+        isOpen={isAvailabilityOpen}
+        uid={uid}
+        currentStatus={myAvailability}
+        onClose={() => setIsAvailabilityOpen(false)}
       />
     </div>
   );

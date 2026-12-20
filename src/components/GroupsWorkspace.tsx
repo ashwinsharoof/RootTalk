@@ -27,6 +27,10 @@ import {
   sendGroupMessage,
 } from '../services/groupService';
 import {
+  sendGroupLocationMessage,
+  type LocationPayload,
+} from '../services/locationService';
+import {
   sendGroupMediaMessage,
   sendGroupStickerMessage,
 } from '../services/mediaService';
@@ -54,6 +58,8 @@ import {
 import { ChatAttachmentBar } from './ChatAttachmentBar';
 import { ChatMediaBubble, PhotoLightboxModal } from './ChatMediaBubble';
 import { CreateGroupModal } from './CreateGroupModal';
+import { LocationMapBubble } from './LocationMapBubble';
+import { LocationPickerModal } from './LocationPickerModal';
 
 interface GroupsWorkspaceProps {
   myProfile: UserProfile;
@@ -88,6 +94,8 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
     fileName?: string;
   } | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
+  const [isLocationPickerOpen, setIsLocationPickerOpen] =
+    useState<boolean>(false);
 
   const [addMemberId, setAddMemberId] = useState<string>('');
   const [memberActionMsg, setMemberActionMsg] = useState<string>('');
@@ -311,6 +319,12 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSendLocation = async (payload: LocationPayload) => {
+    if (!activeGroup) return;
+    setSendError('');
+    await sendGroupLocationMessage(activeGroup.id, myProfile, payload);
   };
 
   const handleAddMemberById = async (e: React.FormEvent) => {
@@ -580,10 +594,15 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
                       const isMine = msg.senderId === uid;
                       const msgType = msg.messageType ?? 'text';
                       const isSticker = msgType === 'sticker';
+                      const isLocation =
+                        msgType === 'location' &&
+                        typeof msg.locationLat === 'number' &&
+                        typeof msg.locationLng === 'number';
                       const isMedia =
                         msgType === 'photo' ||
                         msgType === 'video' ||
                         msgType === 'document';
+                      const isFramedBubble = isMedia || isLocation;
                       return (
                         <div
                           key={msg.id}
@@ -618,7 +637,7 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
                           ) : (
                             <div
                               className={`max-w-[82%] sm:max-w-[68%] ${
-                                isMedia ? 'p-1.5' : 'px-4 py-2.5'
+                                isFramedBubble ? 'p-1.5' : 'px-4 py-2.5'
                               } rounded-3xl ${
                                 isMine
                                   ? 'bg-[#4B565D] text-white rounded-br-md shadow-xs'
@@ -628,13 +647,21 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
                               {!isMine && (
                                 <div
                                   className={`text-[11px] font-semibold text-[#4B565D] mb-0.5 ${
-                                    isMedia ? 'px-1.5 pt-0.5' : ''
+                                    isFramedBubble ? 'px-1.5 pt-0.5' : ''
                                   }`}
                                 >
                                   {msg.senderName}
                                 </div>
                               )}
-                              {isMedia ? (
+                              {isLocation ? (
+                                <LocationMapBubble
+                                  lat={msg.locationLat!}
+                                  lng={msg.locationLng!}
+                                  label={msg.locationLabel}
+                                  accuracyM={msg.locationAccuracyM}
+                                  isMine={isMine}
+                                />
+                              ) : isMedia ? (
                                 <ChatMediaBubble
                                   scope="groups"
                                   parentId={activeGroup.id}
@@ -651,7 +678,7 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
                               )}
                               <div
                                 className={`mt-1 ${
-                                  isMedia ? 'px-1.5 pb-0.5' : ''
+                                  isFramedBubble ? 'px-1.5 pb-0.5' : ''
                                 } text-[11px] font-mono tabular-nums text-right ${
                                   isMine ? 'text-white/80' : 'text-[#64747C]'
                                 }`}
@@ -705,6 +732,7 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
                           void handleSendMedia('document', file)
                         }
                         onPickSticker={(id) => void handleSendSticker(id)}
+                        onPickLocation={() => setIsLocationPickerOpen(true)}
                       />
                       <textarea
                         rows={1}
@@ -909,6 +937,15 @@ export const GroupsWorkspace: React.FC<GroupsWorkspaceProps> = ({
         fileName={previewPhoto?.fileName}
         onClose={() => setPreviewPhoto(null)}
       />
+
+      {activeGroup && (
+        <LocationPickerModal
+          isOpen={isLocationPickerOpen}
+          recipientLabel={activeGroup.name}
+          onClose={() => setIsLocationPickerOpen(false)}
+          onSendLocation={handleSendLocation}
+        />
+      )}
     </div>
   );
 };
