@@ -8,6 +8,9 @@ export const CONNECT_PAYMENT_NOTE_MAX_LEN = 120;
 export const CONNECT_MAX_SKILLS = 10;
 export const CONNECT_SKILL_MAX_LEN = 28;
 export const CONNECT_MAX_HOURLY_RATE = 100000;
+export const CONNECT_MAX_PROOFS = 5;
+export const CONNECT_PROOF_TITLE_MAX_LEN = 80;
+export const CONNECT_PROOF_URL_MAX_LEN = 400;
 
 export const COURSE_TITLE_MAX_LEN = 90;
 export const COURSE_DESC_MAX_LEN = 600;

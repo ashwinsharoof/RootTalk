@@ -22,6 +22,7 @@ import type {
   ConnectCurrency,
   ConnectExpert,
   CourseLesson,
+  ExpertProofItem,
   UserProfile,
 } from '../types/chat';
 import {
@@ -33,7 +34,10 @@ import {
   CONNECT_CUSTOM_CATEGORY_MAX_LEN,
   CONNECT_HEADLINE_MAX_LEN,
   CONNECT_MAX_HOURLY_RATE,
+  CONNECT_MAX_PROOFS,
   CONNECT_PAYMENT_NOTE_MAX_LEN,
+  CONNECT_PROOF_TITLE_MAX_LEN,
+  CONNECT_PROOF_URL_MAX_LEN,
   COURSE_DESC_MAX_LEN,
   COURSE_LESSON_TITLE_MAX_LEN,
   COURSE_MAX_LESSONS,
@@ -42,7 +46,14 @@ import {
   parseConnectSkills,
 } from '../utils/connect';
 import { base64ToBlobUrl, type PreparedMedia } from '../utils/media';
+import { isSafeHttpUrl } from '../utils/social';
 import { DISPLAY_NAME_MAX_LEN, isValidUniqueId } from '../utils/userId';
+
+export interface PendingExpertFileProof {
+  title: string;
+  type: 'pdf' | 'image';
+  prepared: PreparedMedia;
+}
 
 export interface ExpertProfileInput {
   headline: string;
@@ -55,6 +66,108 @@ export interface ExpertProfileInput {
   hourlyRate: number;
   currency: ConnectCurrency;
   paymentNote?: string;
+  keptProofs: ExpertProofItem[];
+  pendingFileProofs: PendingExpertFileProof[];
+  onProgress?: (text: string) => void;
+}
+
+const expertProofUrlCache = new Map<string, string>();
+const expertProofInflight = new Map<string, Promise<string>>();
+
+export function getCachedExpertProofUrl(
+  expertUid: string,
+  mediaId: string,
+): string | undefined {
+  return expertProofUrlCache.get(`${expertUid}/${mediaId}`);
+}
+
+export async function fetchExpertProofBlobUrl(
+  expertUid: string,
+  mediaId: string,
+  fallbackMime: string,
+): Promise<string> {
+  const key = `${expertUid}/${mediaId}`;
+  const cached = expertProofUrlCache.get(key);
+  if (cached) return cached;
+
+  const inflight = expertProofInflight.get(key);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const chunksPath = `connectExperts/${expertUid}/proofs/${mediaId}/chunks`;
+    try {
+      const snap = await getDocs(
+        collection(db, 'connectExperts', expertUid, 'proofs', mediaId, 'chunks'),
+      );
+      if (snap.empty) {
+        throw new Error('Proof file unavailable.');
+      }
+      const ordered = snap.docs
+        .map((d) => d.data() as { index: number; data: string })
+        .sort((a, b) => a.index - b.index);
+      const fullBase64 = ordered.map((c) => c.data).join('');
+      const url = base64ToBlobUrl(fullBase64, fallbackMime);
+      expertProofUrlCache.set(key, url);
+      return url;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, chunksPath);
+    } finally {
+      expertProofInflight.delete(key);
+    }
+  })();
+
+  expertProofInflight.set(key, task);
+  return task;
+}
+
+async function uploadExpertProofMedia(
+  expertUid: string,
+  pending: PendingExpertFileProof,
+): Promise<ExpertProofItem> {
+  const proofRef = doc(collection(db, 'connectExperts', expertUid, 'proofs'));
+  const mediaId = proofRef.id;
+  const { prepared, type } = pending;
+  const cleanTitle =
+    pending.title.trim().slice(0, CONNECT_PROOF_TITLE_MAX_LEN) ||
+    prepared.fileName.replace(/\.[^/.]+$/, '').slice(0, CONNECT_PROOF_TITLE_MAX_LEN);
+
+  const batch = writeBatch(db);
+  batch.set(proofRef, {
+    ownerUid: expertUid,
+    mimeType: prepared.mimeType,
+    chunkCount: prepared.chunks.length,
+    totalBytes: prepared.totalBytes,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, 'connectExperts', expertUid, 'proofs', mediaId, 'chunks', '0'),
+    {
+      index: 0,
+      data: prepared.chunks[0],
+    },
+  );
+  await batch.commit();
+
+  for (let i = 1; i < prepared.chunks.length; i += 1) {
+    await setDoc(
+      doc(db, 'connectExperts', expertUid, 'proofs', mediaId, 'chunks', String(i)),
+      {
+        index: i,
+        data: prepared.chunks[i],
+      },
+    );
+  }
+
+  return {
+    id: mediaId,
+    type,
+    title: cleanTitle.length >= 2 ? cleanTitle : 'Skill proof',
+    mediaId,
+    mimeType: prepared.mimeType,
+    fileName: prepared.fileName.slice(0, 140),
+    sizeBytes: prepared.totalBytes,
+    chunkCount: prepared.chunks.length,
+  };
 }
 
 export async function upsertExpertProfile(
@@ -73,6 +186,35 @@ export async function upsertExpertProfile(
   const experienceYears = Math.max(0, Math.min(70, Math.round(input.experienceYears || 0)));
   const hourlyRate = Math.max(0, Math.min(CONNECT_MAX_HOURLY_RATE, Number(input.hourlyRate) || 0));
 
+  const validKeptProofs: ExpertProofItem[] = [];
+  for (const item of input.keptProofs) {
+    const cleanTitle = item.title.trim().slice(0, CONNECT_PROOF_TITLE_MAX_LEN);
+    if (cleanTitle.length < 2) continue;
+    if (item.type === 'link') {
+      const cleanUrl = item.url?.trim().slice(0, CONNECT_PROOF_URL_MAX_LEN) ?? '';
+      if (!isSafeHttpUrl(cleanUrl)) continue;
+      validKeptProofs.push({
+        id: item.id,
+        type: 'link',
+        title: cleanTitle,
+        url: cleanUrl,
+      });
+    } else if (item.mediaId && item.mimeType && item.fileName && item.sizeBytes && item.chunkCount) {
+      validKeptProofs.push({
+        id: item.id,
+        type: item.type,
+        title: cleanTitle,
+        mediaId: item.mediaId,
+        mimeType: item.mimeType,
+        fileName: item.fileName,
+        sizeBytes: item.sizeBytes,
+        chunkCount: item.chunkCount,
+      });
+    }
+  }
+
+  const totalProofs = validKeptProofs.length + input.pendingFileProofs.length;
+
   if (headline.length < 2) {
     throw new Error('Enter a short headline (e.g. Hotel & Restaurant Consultant).');
   }
@@ -85,35 +227,60 @@ export async function upsertExpertProfile(
   if (city.length < 2) {
     throw new Error('Enter your city or location (e.g. Salem).');
   }
+  if (totalProofs < 1) {
+    throw new Error('Add at least 1 proof of your skills (certificate PDF, photo, or link).');
+  }
+  if (totalProofs > CONNECT_MAX_PROOFS) {
+    throw new Error(`You can add up to ${CONNECT_MAX_PROOFS} proofs.`);
+  }
 
   const ref = doc(db, 'connectExperts', profile.uid);
   const path = `connectExperts/${profile.uid}`;
 
-  const payload: Record<string, unknown> = {
-    uid: profile.uid,
-    displayName: profile.displayName.slice(0, DISPLAY_NAME_MAX_LEN),
-    headline,
-    bio,
-    category: input.category,
-    skills,
-    city,
-    experienceYears,
-    hourlyRate,
-    currency: input.currency,
-    updatedAt: serverTimestamp(),
-  };
-
-  if (profile.uniqueId && isValidUniqueId(profile.uniqueId)) {
-    payload.uniqueId = profile.uniqueId;
-  }
-  if (input.category === 'other' && customCategory) {
-    payload.customCategory = customCategory;
-  }
-  if (paymentNote) {
-    payload.paymentNote = paymentNote;
-  }
-
   try {
+    const uploadedProofs: ExpertProofItem[] = [];
+    for (let i = 0; i < input.pendingFileProofs.length; i += 1) {
+      input.onProgress?.(
+        `Uploading proof ${i + 1} of ${input.pendingFileProofs.length}...`,
+      );
+      const uploaded = await uploadExpertProofMedia(
+        profile.uid,
+        input.pendingFileProofs[i],
+      );
+      uploadedProofs.push(uploaded);
+    }
+
+    const finalProofs = [...validKeptProofs, ...uploadedProofs].slice(
+      0,
+      CONNECT_MAX_PROOFS,
+    );
+
+    const payload: Record<string, unknown> = {
+      uid: profile.uid,
+      displayName: profile.displayName.slice(0, DISPLAY_NAME_MAX_LEN),
+      headline,
+      bio,
+      category: input.category,
+      skills,
+      proofs: finalProofs,
+      city,
+      experienceYears,
+      hourlyRate,
+      currency: input.currency,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (profile.uniqueId && isValidUniqueId(profile.uniqueId)) {
+      payload.uniqueId = profile.uniqueId;
+    }
+    if (input.category === 'other' && customCategory) {
+      payload.customCategory = customCategory;
+    }
+    if (paymentNote) {
+      payload.paymentNote = paymentNote;
+    }
+
+    input.onProgress?.('Saving expert profile...');
     if (existing) {
       await setDoc(ref, {
         ...payload,

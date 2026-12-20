@@ -1229,6 +1229,21 @@
       },
       "required": ["uid", "sticker", "text", "updatedAt"]
     },
+    "UserPhotoSet": {
+      "title": "UserPhotoSet",
+      "description": "Public zero-PII collection storing up to 3 compressed profile photos per user and the selected primary avatar index.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "photos": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 180000 }
+        },
+        "primaryIndex": { "type": "integer", "minimum": 0, "maximum": 2 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "photos", "primaryIndex", "updatedAt"]
+    },
     "ConnectExpert": {
       "title": "ConnectExpert",
       "description": "Topmate-style expert/consultant profile with skills, category, city, and 1-hour session fee.",
@@ -1242,6 +1257,11 @@
         "category": { "type": "string" },
         "customCategory": { "type": "string", "maxLength": 40 },
         "skills": { "type": "array", "items": { "type": "string" } },
+        "proofs": {
+          "type": "array",
+          "description": "Mandatory 1-5 skill proofs (portfolio/certificate links or uploaded PDF/image proof metadata).",
+          "items": { "type": "object" }
+        },
         "city": { "type": "string", "minLength": 1, "maxLength": 60 },
         "experienceYears": { "type": "integer" },
         "hourlyRate": { "type": "number" },
@@ -1251,7 +1271,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "displayName", "headline", "bio", "category", "skills", "city", "experienceYears", "hourlyRate", "currency", "sessionCount", "createdAt", "updatedAt"]
+      "required": ["uid", "displayName", "headline", "bio", "category", "skills", "proofs", "city", "experienceYears", "hourlyRate", "currency", "sessionCount", "createdAt", "updatedAt"]
     },
     "ConnectCourse": {
       "title": "ConnectCourse",
@@ -1454,9 +1474,21 @@
       "schema": { "$ref": "#/entities/UserAvailabilityStatus" },
       "description": "Slack-style sticker availability status displayed under a user's name (no PII)."
     },
+    "/userPhotos/{userId}": {
+      "schema": { "$ref": "#/entities/UserPhotoSet" },
+      "description": "Up to 3 compressed profile photos per user with primary avatar index (no PII)."
+    },
     "/connectExperts/{expertUid}": {
       "schema": { "$ref": "#/entities/ConnectExpert" },
-      "description": "Publicly discoverable consultant/expert profiles with hourly rates."
+      "description": "Publicly discoverable consultant/expert profiles with hourly rates and mandatory skill proofs."
+    },
+    "/connectExperts/{expertUid}/proofs/{proofId}": {
+      "schema": { "$ref": "#/entities/ChatMediaMeta" },
+      "description": "Certificate PDF and portfolio image metadata uploaded as proof of skills."
+    },
+    "/connectExperts/{expertUid}/proofs/{proofId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Chunked PDF and image bytes for expert skill proofs readable by verified users."
     },
     "/connectCourses/{courseId}": {
       "schema": { "$ref": "#/entities/ConnectCourse" },

@@ -1921,7 +1921,45 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 
-    // 11. Connect — Topmate-style Experts, Udemy-style Courses (PDF/Video), & 1-Hour Bookings
+    // 10b. Public Profile Photos (up to 3 compressed JPEG/WebP data URLs, zero PII)
+    function isValidUserPhotoDataUrl(url) {
+      return url is string
+        && url.size() >= 32
+        && url.size() <= 180000
+        && (
+          url[0:23] == 'data:image/jpeg;base64,' ||
+          url[0:23] == 'data:image/webp;base64,'
+        );
+    }
+
+    function isValidUserPhotos(data, targetUid) {
+      return data.keys().hasAll(['uid', 'photos', 'primaryIndex', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'photos', 'primaryIndex', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == targetUid
+        && data.photos is list
+        && data.photos.size() >= 1
+        && data.photos.size() <= 3
+        && isValidUserPhotoDataUrl(data.photos[0])
+        && (data.photos.size() < 2 || isValidUserPhotoDataUrl(data.photos[1]))
+        && (data.photos.size() < 3 || isValidUserPhotoDataUrl(data.photos[2]))
+        && data.primaryIndex is int
+        && data.primaryIndex >= 0
+        && data.primaryIndex < data.photos.size()
+        && data.updatedAt is timestamp;
+    }
+
+    match /userPhotos/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create, update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPhotos(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 11. Connect - Topmate-style Experts, Udemy-style Courses (PDF/Video), & 1-Hour Bookings
     function isValidConnectCategory(cat) {
       return cat in [
         'food-hospitality',
@@ -1938,6 +1976,42 @@ service cloud.firestore {
       ];
     }
 
+    function isValidExpertProof(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'type', 'title'])
+        && item.keys().hasOnly([
+          'id',
+          'type',
+          'title',
+          'url',
+          'mediaId',
+          'mimeType',
+          'fileName',
+          'sizeBytes',
+          'chunkCount'
+        ])
+        && isValidId(item.id)
+        && item.type in ['link', 'pdf', 'image']
+        && item.title is string && item.title.size() >= 2 && item.title.size() <= 80
+        && (
+          (
+            item.type == 'link'
+            && 'url' in item
+            && item.url is string
+            && item.url.size() >= 8
+            && item.url.size() <= 400
+            && (item.url[0:8] == 'https://' || item.url[0:7] == 'http://')
+          ) || (
+            item.type in ['pdf', 'image']
+            && 'mediaId' in item && isValidId(item.mediaId)
+            && 'mimeType' in item && item.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+            && 'fileName' in item && item.fileName is string && item.fileName.size() >= 1 && item.fileName.size() <= 140
+            && 'sizeBytes' in item && item.sizeBytes is int && item.sizeBytes >= 1 && item.sizeBytes <= 4500000
+            && 'chunkCount' in item && item.chunkCount is int && item.chunkCount >= 1 && item.chunkCount <= 16
+          )
+        );
+    }
+
     function isValidConnectExpert(data, targetUid) {
       return data.keys().hasAll([
           'uid',
@@ -1946,6 +2020,7 @@ service cloud.firestore {
           'bio',
           'category',
           'skills',
+          'proofs',
           'city',
           'experienceYears',
           'hourlyRate',
@@ -1963,6 +2038,7 @@ service cloud.firestore {
           'category',
           'customCategory',
           'skills',
+          'proofs',
           'city',
           'experienceYears',
           'hourlyRate',
@@ -1981,6 +2057,12 @@ service cloud.firestore {
         && isValidConnectCategory(data.category)
         && (!('customCategory' in data) || (data.customCategory is string && data.customCategory.size() >= 1 && data.customCategory.size() <= 40))
         && data.skills is list && data.skills.size() >= 1 && data.skills.size() <= 10
+        && data.proofs is list && data.proofs.size() >= 1 && data.proofs.size() <= 5
+        && isValidExpertProof(data.proofs[0])
+        && (data.proofs.size() < 2 || isValidExpertProof(data.proofs[1]))
+        && (data.proofs.size() < 3 || isValidExpertProof(data.proofs[2]))
+        && (data.proofs.size() < 4 || isValidExpertProof(data.proofs[3]))
+        && (data.proofs.size() < 5 || isValidExpertProof(data.proofs[4]))
         && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
         && data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 70
         && data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 100000
@@ -2149,6 +2231,7 @@ service cloud.firestore {
           'category',
           'customCategory',
           'skills',
+          'proofs',
           'city',
           'experienceYears',
           'hourlyRate',
@@ -2157,6 +2240,36 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if false;
+
+      match /proofs/{proofId} {
+        allow get: if isValidId(expertUid) && isValidId(proofId) && isVerifiedUser();
+        allow list: if false;
+        allow create: if isValidId(expertUid)
+          && isValidId(proofId)
+          && isOwner(expertUid)
+          && isValidMediaMeta(incoming())
+          && incoming().mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(expertUid) && isValidId(proofId) && isOwner(expertUid);
+
+        match /chunks/{chunkIndex} {
+          allow get: if isValidId(expertUid) && isValidId(proofId) && isVerifiedUser();
+          allow list: if isValidId(expertUid) && isValidId(proofId) && isVerifiedUser();
+          allow create: if isValidId(expertUid)
+            && isValidId(proofId)
+            && isOwner(expertUid)
+            && isValidMediaChunk(incoming(), chunkIndex)
+            && (
+              (exists(/databases/$(database)/documents/connectExperts/$(expertUid)/proofs/$(proofId))
+                && get(/databases/$(database)/documents/connectExperts/$(expertUid)/proofs/$(proofId)).data.ownerUid == request.auth.uid) ||
+              (existsAfter(/databases/$(database)/documents/connectExperts/$(expertUid)/proofs/$(proofId))
+                && getAfter(/databases/$(database)/documents/connectExperts/$(expertUid)/proofs/$(proofId)).data.ownerUid == request.auth.uid)
+            );
+          allow update: if false;
+          allow delete: if isValidId(expertUid) && isValidId(proofId) && isOwner(expertUid);
+        }
+      }
     }
 
     match /connectCourses/{courseId} {

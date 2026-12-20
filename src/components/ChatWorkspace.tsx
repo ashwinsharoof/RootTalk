@@ -46,6 +46,10 @@ import {
   observeAllUserAvailabilities,
 } from '../services/availabilityService';
 import {
+  getPrimaryPhotoUrl,
+  observeAllUserPhotos,
+} from '../services/profilePhotoService';
+import {
   getUtcDateKey,
   isStatusActive,
   loadViewedStatusIds,
@@ -62,6 +66,7 @@ import type {
   StatusItem,
   StatusMediaType,
   UserAvailabilityStatus,
+  UserPhotoSet,
   UserProfile,
 } from '../types/chat';
 import {
@@ -74,7 +79,6 @@ import {
 import {
   formatRelativeDate,
   formatTimeShort,
-  getInitials,
   makeCanonicalChatId,
   MESSAGE_MAX_LEN,
 } from '../utils/userId';
@@ -84,10 +88,12 @@ import { ChatAttachmentBar } from './ChatAttachmentBar';
 import { ChatMediaBubble, PhotoLightboxModal } from './ChatMediaBubble';
 import { LocationMapBubble } from './LocationMapBubble';
 import { LocationPickerModal } from './LocationPickerModal';
+import { ProfilePhotosModal } from './ProfilePhotosModal';
 import { SetAvailabilityModal } from './SetAvailabilityModal';
 import { StatusComposerModal } from './StatusComposerModal';
 import { StatusSidebarPanel } from './StatusSidebarPanel';
 import { StatusViewerModal, type StatusUserGroup } from './StatusViewerModal';
+import { UserAvatar } from './UserAvatar';
 
 type ActivePeer = DirectChatPeer;
 
@@ -154,6 +160,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     Map<string, UserAvailabilityStatus>
   >(() => new Map());
   const [isAvailabilityOpen, setIsAvailabilityOpen] = useState<boolean>(false);
+  const [userPhotos, setUserPhotos] = useState<Map<string, UserPhotoSet>>(
+    () => new Map(),
+  );
+  const [isMyPhotosOpen, setIsMyPhotosOpen] = useState<boolean>(false);
+  const [viewingPhotoUser, setViewingPhotoUser] = useState<{
+    uid: string;
+    displayName: string;
+  } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const uid = myProfile.uid;
@@ -164,6 +178,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     });
     return unsub;
   }, []);
+
+  useEffect(() => {
+    const unsub = observeAllUserPhotos((map) => {
+      setUserPhotos(map);
+    });
+    return unsub;
+  }, []);
+
+  const getPrimaryAvatar = useCallback(
+    (targetUid: string): string | null =>
+      getPrimaryPhotoUrl(userPhotos.get(targetUid)),
+    [userPhotos],
+  );
 
   const getActiveAvailability = useCallback(
     (targetUid: string): UserAvailabilityStatus | null => {
@@ -695,7 +722,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F4F6F7] px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2.5 rounded-2xl bg-[#F4F6F7] px-3 py-2.5">
+            <UserAvatar
+              name={myProfile.displayName}
+              photoUrl={getPrimaryAvatar(uid)}
+              sizeClassName="w-11 h-11"
+              fallbackClassName="bg-[#0B1A1F] text-white"
+              onClick={() => setIsMyPhotosOpen(true)}
+              ariaLabel="Manage your profile photos (up to 3)"
+              badge={
+                <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#C94626] text-white flex items-center justify-center ring-2 ring-[#F4F6F7]">
+                  <Camera className="w-2.5 h-2.5" />
+                </span>
+              }
+            />
             <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-[#0E1C21] truncate">
                 {myProfile.displayName}
@@ -859,15 +899,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       isActive ? 'bg-[#F4F6F7]' : 'hover:bg-[#F4F6F7]/70'
                     }`}
                   >
-                    <div
-                      className={`w-11 h-11 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                    <UserAvatar
+                      name={peer.displayName}
+                      photoUrl={getPrimaryAvatar(peer.uid)}
+                      sizeClassName="w-11 h-11"
+                      fallbackClassName={
                         isActive
                           ? 'bg-[#C94626] text-white'
                           : 'bg-[#0B1A1F] text-white'
-                      }`}
-                    >
-                      {getInitials(peer.displayName)}
-                    </div>
+                      }
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-sm font-semibold text-[#0E1C21] truncate">
@@ -966,15 +1007,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     isActive ? 'bg-[#F4F6F7]' : 'hover:bg-[#F4F6F7]/70'
                   }`}
                 >
-                  <div
-                    className={`w-11 h-11 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                  <UserAvatar
+                    name={contact.nickname}
+                    photoUrl={getPrimaryAvatar(contact.contactUid)}
+                    sizeClassName="w-11 h-11"
+                    fallbackClassName={
                       isActive
                         ? 'bg-[#C94626] text-white'
                         : 'bg-[#FDF1EE] text-[#C94626]'
-                    }`}
-                  >
-                    {getInitials(contact.nickname)}
-                  </div>
+                    }
+                  />
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-[#0E1C21] truncate">
                       {contact.nickname}
@@ -1038,9 +1080,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
-                <div className="w-10 h-10 rounded-full bg-white/15 border border-white/25 flex items-center justify-center text-xs font-bold text-white shrink-0">
-                  {getInitials(activePeer.displayName)}
-                </div>
+                <UserAvatar
+                  name={activePeer.displayName}
+                  photoUrl={getPrimaryAvatar(activePeer.uid)}
+                  sizeClassName="w-10 h-10"
+                  fallbackClassName="bg-white/15 border border-white/25 text-white"
+                  onClick={
+                    getPrimaryAvatar(activePeer.uid)
+                      ? () =>
+                          setViewingPhotoUser({
+                            uid: activePeer.uid,
+                            displayName: activePeer.displayName,
+                          })
+                      : undefined
+                  }
+                  ariaLabel={`View ${activePeer.displayName}'s profile photos`}
+                />
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-white truncate">
                     {activePeer.displayName}
@@ -1402,6 +1457,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         uid={uid}
         currentStatus={myAvailability}
         onClose={() => setIsAvailabilityOpen(false)}
+      />
+
+      <ProfilePhotosModal
+        isOpen={isMyPhotosOpen}
+        mode="edit"
+        uid={uid}
+        displayName={myProfile.displayName}
+        photoSet={userPhotos.get(uid) ?? null}
+        onClose={() => setIsMyPhotosOpen(false)}
+      />
+
+      <ProfilePhotosModal
+        isOpen={Boolean(viewingPhotoUser)}
+        mode="view"
+        uid={viewingPhotoUser?.uid ?? ''}
+        displayName={viewingPhotoUser?.displayName ?? ''}
+        photoSet={
+          viewingPhotoUser ? (userPhotos.get(viewingPhotoUser.uid) ?? null) : null
+        }
+        onClose={() => setViewingPhotoUser(null)}
       />
     </div>
   );

@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Sparkles,
   Users,
   X,
@@ -27,6 +28,10 @@ import {
   observeMyEnrolledCourseIds,
   updateBookingStatus,
 } from '../services/connectService';
+import {
+  getPrimaryPhotoUrl,
+  observeAllUserPhotos,
+} from '../services/profilePhotoService';
 import type {
   ConnectBooking,
   ConnectBookingStatus,
@@ -34,6 +39,7 @@ import type {
   ConnectCourse,
   ConnectExpert,
   DirectChatPeer,
+  UserPhotoSet,
   UserProfile,
 } from '../types/chat';
 import {
@@ -48,6 +54,9 @@ import { ConnectBookingModal } from './ConnectBookingModal';
 import { ConnectCourseModal } from './ConnectCourseModal';
 import { ConnectCoursePlayerModal } from './ConnectCoursePlayerModal';
 import { ConnectExpertModal } from './ConnectExpertModal';
+import { ConnectProofsModal } from './ConnectProofsModal';
+import { ProfilePhotosModal } from './ProfilePhotosModal';
+import { UserAvatar } from './UserAvatar';
 
 type ConnectTab = 'experts' | 'courses' | 'bookings' | 'studio';
 
@@ -105,6 +114,14 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string>('');
   const [actionError, setActionError] = useState<string>('');
+  const [userPhotos, setUserPhotos] = useState<Map<string, UserPhotoSet>>(
+    () => new Map(),
+  );
+  const [viewingExpertPhotos, setViewingExpertPhotos] = useState<{
+    uid: string;
+    displayName: string;
+  } | null>(null);
+  const [proofsExpert, setProofsExpert] = useState<ConnectExpert | null>(null);
 
   const uid = myProfile.uid;
 
@@ -126,6 +143,9 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
     const unsubExpert = observeBookingsAsExpert(uid, (items) => {
       setExpertBookings(items);
     });
+    const unsubPhotos = observeAllUserPhotos((map) => {
+      setUserPhotos(map);
+    });
 
     return () => {
       unsubExperts();
@@ -133,6 +153,7 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
       unsubEnrolled();
       unsubClient();
       unsubExpert();
+      unsubPhotos();
     };
   }, [uid]);
 
@@ -761,9 +782,22 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
-                            <span className="w-11 h-11 rounded-full bg-[#0B1A1F] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                              {getInitials(expert.displayName)}
-                            </span>
+                            <UserAvatar
+                              name={expert.displayName}
+                              photoUrl={getPrimaryPhotoUrl(userPhotos.get(expert.uid))}
+                              sizeClassName="w-11 h-11"
+                              fallbackClassName="bg-[#0B1A1F] text-white"
+                              onClick={
+                                getPrimaryPhotoUrl(userPhotos.get(expert.uid))
+                                  ? () =>
+                                      setViewingExpertPhotos({
+                                        uid: expert.uid,
+                                        displayName: expert.displayName,
+                                      })
+                                  : undefined
+                              }
+                              ariaLabel={`View ${expert.displayName}'s profile photos`}
+                            />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <h3 className="font-display text-sm font-bold text-[#0E1C21] truncate">
@@ -831,6 +865,20 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
                                 +{extraSkills}
                               </span>
                             )}
+                          </div>
+                        )}
+
+                        {(expert.proofs?.length ?? 0) > 0 && (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => setProofsExpert(expert)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              View {expert.proofs!.length} Proof
+                              {expert.proofs!.length === 1 ? '' : 's'}
+                            </button>
                           </div>
                         )}
 
@@ -1035,6 +1083,23 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
                           </span>
                         ))}
                       </div>
+                      <div className="pt-1">
+                        {(myExpertProfile.proofs?.length ?? 0) > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setProofsExpert(myExpertProfile)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold cursor-pointer transition-colors"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            {myExpertProfile.proofs!.length} Proof
+                            {myExpertProfile.proofs!.length === 1 ? '' : 's'} Attached
+                          </button>
+                        ) : (
+                          <span className="text-[11px] font-medium text-[#C94626]">
+                            Add at least 1 proof when updating your profile.
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -1159,6 +1224,24 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
           setActiveCourseId(null);
           onStartDirectChat(peer);
         }}
+      />
+
+      <ProfilePhotosModal
+        isOpen={Boolean(viewingExpertPhotos)}
+        mode="view"
+        uid={viewingExpertPhotos?.uid ?? ''}
+        displayName={viewingExpertPhotos?.displayName ?? ''}
+        photoSet={
+          viewingExpertPhotos
+            ? (userPhotos.get(viewingExpertPhotos.uid) ?? null)
+            : null
+        }
+        onClose={() => setViewingExpertPhotos(null)}
+      />
+
+      <ConnectProofsModal
+        expert={proofsExpert}
+        onClose={() => setProofsExpert(null)}
       />
     </div>
   );

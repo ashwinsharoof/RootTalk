@@ -392,6 +392,20 @@ export type ConnectCategory =
 
 export type ConnectCurrency = 'INR' | 'USD';
 
+export type ExpertProofType = 'link' | 'pdf' | 'image';
+
+export interface ExpertProofItem {
+  id: string;
+  type: ExpertProofType;
+  title: string;
+  url?: string;
+  mediaId?: string;
+  mimeType?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  chunkCount?: number;
+}
+
 export interface ConnectExpert {
   uid: string;
   displayName: string;
@@ -401,6 +415,7 @@ export interface ConnectExpert {
   category: ConnectCategory;
   customCategory?: string;
   skills: string[];
+  proofs?: ExpertProofItem[];
   city: string;
   experienceYears: number;
   hourlyRate: number;
@@ -478,5 +493,9 @@ export interface ConnectBooking {
   updatedAt?: Timestamp;
 }
 
-
-
+export interface UserPhotoSet {
+  uid: string;
+  photos: string[]; // up to 3 compressed JPEG/WebP data URLs
+  primaryIndex: number; // 0..2
+  updatedAt?: Timestamp;
+}
