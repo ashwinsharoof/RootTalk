@@ -1,6 +1,6 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type AppSection = 'chats' | 'groups' | 'communities' | 'events';
+export type AppSection = 'chats' | 'groups' | 'connect' | 'communities' | 'events';
 
 export interface UserProfile {
   uid: string;
@@ -376,5 +376,107 @@ export interface UserAvailabilityStatus {
   expiresAt?: Timestamp;
   updatedAt?: Timestamp;
 }
+
+export type ConnectCategory =
+  | 'food-hospitality'
+  | 'business'
+  | 'tech'
+  | 'marketing'
+  | 'finance-legal'
+  | 'design'
+  | 'career'
+  | 'health-fitness'
+  | 'education'
+  | 'real-estate'
+  | 'other';
+
+export type ConnectCurrency = 'INR' | 'USD';
+
+export interface ConnectExpert {
+  uid: string;
+  displayName: string;
+  uniqueId?: string;
+  headline: string;
+  bio: string;
+  category: ConnectCategory;
+  customCategory?: string;
+  skills: string[];
+  city: string;
+  experienceYears: number;
+  hourlyRate: number;
+  currency: ConnectCurrency;
+  paymentNote?: string;
+  sessionCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface CourseLesson {
+  id: string;
+  title: string;
+  mediaType: 'pdf' | 'video';
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  chunkCount: number;
+  durationSec?: number;
+}
+
+export interface ConnectCourse {
+  id: string;
+  creatorUid: string;
+  creatorName: string;
+  creatorUniqueId?: string;
+  title: string;
+  description: string;
+  category: ConnectCategory;
+  customCategory?: string;
+  city?: string;
+  price: number;
+  currency: ConnectCurrency;
+  lessons: CourseLesson[];
+  enrolledCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface CourseEnrollment {
+  uid: string;
+  displayName: string;
+  courseId: string;
+  pricePaid: number;
+  currency: ConnectCurrency;
+  paymentStatus: 'free' | 'recorded';
+  enrolledAt?: Timestamp;
+}
+
+export type ConnectBookingStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'completed'
+  | 'cancelled';
+
+export interface ConnectBooking {
+  id: string;
+  expertUid: string;
+  expertName: string;
+  expertUniqueId?: string;
+  clientUid: string;
+  clientName: string;
+  clientUniqueId?: string;
+  category: ConnectCategory;
+  city: string;
+  topic: string;
+  bookingDate: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  durationMinutes: number;
+  hourlyRate: number;
+  currency: ConnectCurrency;
+  paymentStatus: 'pending_payment' | 'free';
+  status: ConnectBookingStatus;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 
 

@@ -920,6 +920,19 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
       }
 
+      // Private index of enrolled Connect courses
+      match /enrolledCourses/{courseId} {
+        allow get: if isValidId(userId) && isValidId(courseId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(courseId)
+          && isOwner(userId)
+          && isValidJoinedRef(incoming(), courseId)
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/connectCourses/$(courseId)/enrollments/$(userId));
+        allow update, delete: if false;
+      }
+
       // Daily status upload counter (enforces max 5 statuses per UTC day, non-deletable)
       match /statusQuota/{dateKey} {
         allow get: if isValidId(userId) && isOwner(userId);
@@ -1906,6 +1919,423 @@ service cloud.firestore {
           && incoming().expiresAt <= request.time + duration.value(366, 'd')
         ));
       allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 11. Connect — Topmate-style Experts, Udemy-style Courses (PDF/Video), & 1-Hour Bookings
+    function isValidConnectCategory(cat) {
+      return cat in [
+        'food-hospitality',
+        'business',
+        'tech',
+        'marketing',
+        'finance-legal',
+        'design',
+        'career',
+        'health-fitness',
+        'education',
+        'real-estate',
+        'other'
+      ];
+    }
+
+    function isValidConnectExpert(data, targetUid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'headline',
+          'bio',
+          'category',
+          'skills',
+          'city',
+          'experienceYears',
+          'hourlyRate',
+          'currency',
+          'sessionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'uniqueId',
+          'headline',
+          'bio',
+          'category',
+          'customCategory',
+          'skills',
+          'city',
+          'experienceYears',
+          'hourlyRate',
+          'currency',
+          'paymentNote',
+          'sessionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == targetUid
+        && isValidDisplayName(data.displayName)
+        && (!('uniqueId' in data) || isValidUniqueId(data.uniqueId))
+        && data.headline is string && data.headline.size() >= 2 && data.headline.size() <= 100
+        && data.bio is string && data.bio.size() <= 500
+        && isValidConnectCategory(data.category)
+        && (!('customCategory' in data) || (data.customCategory is string && data.customCategory.size() >= 1 && data.customCategory.size() <= 40))
+        && data.skills is list && data.skills.size() >= 1 && data.skills.size() <= 10
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 70
+        && data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 100000
+        && data.currency in ['INR', 'USD']
+        && (!('paymentNote' in data) || (data.paymentNote is string && data.paymentNote.size() <= 120))
+        && data.sessionCount is int && data.sessionCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConnectCourse(data) {
+      return data.keys().hasAll([
+          'creatorUid',
+          'creatorName',
+          'title',
+          'description',
+          'category',
+          'price',
+          'currency',
+          'lessons',
+          'enrolledCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'creatorUid',
+          'creatorName',
+          'creatorUniqueId',
+          'title',
+          'description',
+          'category',
+          'customCategory',
+          'city',
+          'price',
+          'currency',
+          'lessons',
+          'enrolledCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.creatorUid)
+        && isValidDisplayName(data.creatorName)
+        && (!('creatorUniqueId' in data) || isValidUniqueId(data.creatorUniqueId))
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 90
+        && data.description is string && data.description.size() <= 600
+        && isValidConnectCategory(data.category)
+        && (!('customCategory' in data) || (data.customCategory is string && data.customCategory.size() >= 1 && data.customCategory.size() <= 40))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 60))
+        && data.price is number && data.price >= 0 && data.price <= 100000
+        && data.currency in ['INR', 'USD']
+        && data.lessons is list && data.lessons.size() <= 12
+        && data.enrolledCount is int && data.enrolledCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourseEnrollment(data, courseId, buyerUid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'courseId',
+          'pricePaid',
+          'currency',
+          'paymentStatus',
+          'enrolledAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'courseId',
+          'pricePaid',
+          'currency',
+          'paymentStatus',
+          'enrolledAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == buyerUid
+        && isValidDisplayName(data.displayName)
+        && data.courseId == courseId
+        && data.pricePaid is number && data.pricePaid >= 0 && data.pricePaid <= 100000
+        && data.currency in ['INR', 'USD']
+        && data.paymentStatus in ['free', 'recorded']
+        && data.enrolledAt is timestamp;
+    }
+
+    function isValidConnectBooking(data) {
+      return data.keys().hasAll([
+          'expertUid',
+          'expertName',
+          'clientUid',
+          'clientName',
+          'category',
+          'city',
+          'topic',
+          'bookingDate',
+          'startTime',
+          'durationMinutes',
+          'hourlyRate',
+          'currency',
+          'paymentStatus',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'expertUid',
+          'expertName',
+          'expertUniqueId',
+          'clientUid',
+          'clientName',
+          'clientUniqueId',
+          'category',
+          'city',
+          'topic',
+          'bookingDate',
+          'startTime',
+          'durationMinutes',
+          'hourlyRate',
+          'currency',
+          'paymentStatus',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.expertUid)
+        && isValidDisplayName(data.expertName)
+        && (!('expertUniqueId' in data) || isValidUniqueId(data.expertUniqueId))
+        && isValidId(data.clientUid)
+        && isValidDisplayName(data.clientName)
+        && (!('clientUniqueId' in data) || isValidUniqueId(data.clientUniqueId))
+        && data.expertUid != data.clientUid
+        && isValidConnectCategory(data.category)
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 60
+        && data.topic is string && data.topic.size() >= 3 && data.topic.size() <= 300
+        && data.bookingDate is string && data.bookingDate.size() == 10 && data.bookingDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.durationMinutes == 60
+        && data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 100000
+        && data.currency in ['INR', 'USD']
+        && data.paymentStatus in ['pending_payment', 'free']
+        && data.status in ['pending', 'confirmed', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /connectExperts/{expertUid} {
+      allow get: if isValidId(expertUid) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(expertUid)
+        && isOwner(expertUid)
+        && isValidConnectExpert(incoming(), expertUid)
+        && incoming().sessionCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(expertUid)
+        && isOwner(expertUid)
+        && isValidConnectExpert(incoming(), expertUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'uniqueId',
+          'headline',
+          'bio',
+          'category',
+          'customCategory',
+          'skills',
+          'city',
+          'experienceYears',
+          'hourlyRate',
+          'currency',
+          'paymentNote',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /connectCourses/{courseId} {
+      allow get: if isValidId(courseId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(courseId)
+        && isVerifiedUser()
+        && isValidConnectCourse(incoming())
+        && incoming().creatorUid == request.auth.uid
+        && incoming().enrolledCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(courseId)
+        && isVerifiedUser()
+        && isValidConnectCourse(incoming())
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Creator edits course metadata or appends lessons
+          (
+            request.auth.uid == existing().creatorUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'description',
+              'category',
+              'customCategory',
+              'city',
+              'price',
+              'currency',
+              'lessons',
+              'updatedAt'
+            ])
+            && incoming().enrolledCount == existing().enrolledCount
+          ) ||
+          // Action: Buyer enrolls atomically
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['enrolledCount', 'updatedAt'])
+            && incoming().enrolledCount == existing().enrolledCount + 1
+            && !exists(/databases/$(database)/documents/connectCourses/$(courseId)/enrollments/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/connectCourses/$(courseId)/enrollments/$(request.auth.uid))
+          )
+        );
+      allow delete: if false;
+
+      match /enrollments/{buyerUid} {
+        allow get: if isValidId(courseId)
+          && isValidId(buyerUid)
+          && isVerifiedUser()
+          && (
+            buyerUid == request.auth.uid
+            || (exists(/databases/$(database)/documents/connectCourses/$(courseId))
+              && get(/databases/$(database)/documents/connectCourses/$(courseId)).data.creatorUid == request.auth.uid)
+          );
+        allow list: if isValidId(courseId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/connectCourses/$(courseId))
+          && get(/databases/$(database)/documents/connectCourses/$(courseId)).data.creatorUid == request.auth.uid;
+        allow create: if isValidId(courseId)
+          && isValidId(buyerUid)
+          && isOwner(buyerUid)
+          && isValidCourseEnrollment(incoming(), courseId, buyerUid)
+          && incoming().enrolledAt == request.time
+          && exists(/databases/$(database)/documents/connectCourses/$(courseId))
+          && incoming().pricePaid == get(/databases/$(database)/documents/connectCourses/$(courseId)).data.price
+          && incoming().currency == get(/databases/$(database)/documents/connectCourses/$(courseId)).data.currency
+          && (
+            (get(/databases/$(database)/documents/connectCourses/$(courseId)).data.price == 0 && incoming().paymentStatus == 'free') ||
+            (get(/databases/$(database)/documents/connectCourses/$(courseId)).data.price > 0 && incoming().paymentStatus == 'recorded')
+          )
+          && getAfter(/databases/$(database)/documents/connectCourses/$(courseId)).data.enrolledCount
+            == get(/databases/$(database)/documents/connectCourses/$(courseId)).data.enrolledCount + 1;
+        allow update, delete: if false;
+      }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(courseId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/connectCourses/$(courseId))
+          && (
+            get(/databases/$(database)/documents/connectCourses/$(courseId)).data.creatorUid == request.auth.uid
+            || get(/databases/$(database)/documents/connectCourses/$(courseId)).data.price == 0
+            || exists(/databases/$(database)/documents/connectCourses/$(courseId)/enrollments/$(request.auth.uid))
+          );
+        allow list: if false;
+        allow create: if isValidId(courseId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && isValidMediaMeta(incoming())
+          && incoming().mimeType in [
+            'application/pdf',
+            'video/mp4',
+            'video/webm',
+            'video/quicktime'
+          ]
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/connectCourses/$(courseId))
+          && get(/databases/$(database)/documents/connectCourses/$(courseId)).data.creatorUid == request.auth.uid;
+        allow update, delete: if false;
+
+        match /chunks/{chunkIndex} {
+          allow get: if isValidId(courseId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/connectCourses/$(courseId))
+            && (
+              get(/databases/$(database)/documents/connectCourses/$(courseId)).data.creatorUid == request.auth.uid
+              || get(/databases/$(database)/documents/connectCourses/$(courseId)).data.price == 0
+              || exists(/databases/$(database)/documents/connectCourses/$(courseId)/enrollments/$(request.auth.uid))
+            );
+          allow list: if isValidId(courseId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/connectCourses/$(courseId))
+            && (
+              get(/databases/$(database)/documents/connectCourses/$(courseId)).data.creatorUid == request.auth.uid
+              || get(/databases/$(database)/documents/connectCourses/$(courseId)).data.price == 0
+              || exists(/databases/$(database)/documents/connectCourses/$(courseId)/enrollments/$(request.auth.uid))
+            );
+          allow create: if isValidId(courseId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && isValidMediaChunk(incoming(), chunkIndex)
+            && exists(/databases/$(database)/documents/connectCourses/$(courseId))
+            && get(/databases/$(database)/documents/connectCourses/$(courseId)).data.creatorUid == request.auth.uid
+            && (
+              (exists(/databases/$(database)/documents/connectCourses/$(courseId)/media/$(mediaId))
+                && get(/databases/$(database)/documents/connectCourses/$(courseId)/media/$(mediaId)).data.ownerUid == request.auth.uid) ||
+              (existsAfter(/databases/$(database)/documents/connectCourses/$(courseId)/media/$(mediaId))
+                && getAfter(/databases/$(database)/documents/connectCourses/$(courseId)/media/$(mediaId)).data.ownerUid == request.auth.uid)
+            );
+          allow update, delete: if false;
+        }
+      }
+    }
+
+    match /connectBookings/{bookingId} {
+      allow get: if isValidId(bookingId)
+        && isVerifiedUser()
+        && resource != null
+        && (existing().clientUid == request.auth.uid || existing().expertUid == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (resource.data.clientUid == request.auth.uid || resource.data.expertUid == request.auth.uid);
+      allow create: if isValidId(bookingId)
+        && isVerifiedUser()
+        && isValidConnectBooking(incoming())
+        && incoming().clientUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/connectExperts/$(incoming().expertUid))
+        && incoming().hourlyRate == get(/databases/$(database)/documents/connectExperts/$(incoming().expertUid)).data.hourlyRate
+        && incoming().currency == get(/databases/$(database)/documents/connectExperts/$(incoming().expertUid)).data.currency;
+      allow update: if isValidId(bookingId)
+        && isVerifiedUser()
+        && isValidConnectBooking(incoming())
+        && incoming().clientUid == existing().clientUid
+        && incoming().expertUid == existing().expertUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          // Expert transitions
+          (
+            request.auth.uid == existing().expertUid
+            && (
+              (existing().status == 'pending' && incoming().status in ['confirmed', 'cancelled']) ||
+              (existing().status == 'confirmed' && incoming().status in ['completed', 'cancelled'])
+            )
+          ) ||
+          // Client cancels open booking
+          (
+            request.auth.uid == existing().clientUid
+            && existing().status in ['pending', 'confirmed']
+            && incoming().status == 'cancelled'
+          )
+        );
+      allow delete: if false;
     }
   }
 }

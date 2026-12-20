@@ -8,6 +8,7 @@ import {
   query,
 } from 'firebase/firestore';
 import {
+  Briefcase,
   Calendar,
   Code2,
   LogOut,
@@ -36,6 +37,7 @@ import { makeCanonicalChatId } from '../utils/userId';
 import { CallOverlayModal, IncomingCallBanner } from './CallOverlayModal';
 import { ChatWorkspace } from './ChatWorkspace';
 import { CommunitiesWorkspace } from './CommunitiesWorkspace';
+import { ConnectWorkspace } from './ConnectWorkspace';
 import { EventsWorkspace } from './EventsWorkspace';
 import { GroupsWorkspace } from './GroupsWorkspace';
 
@@ -51,6 +53,7 @@ const NAV_ITEMS: {
 }[] = [
   { id: 'chats', label: 'Chats', Icon: MessageSquare },
   { id: 'groups', label: 'Groups', Icon: Users },
+  { id: 'connect', label: 'Connect', Icon: Briefcase },
   { id: 'communities', label: 'Local', Icon: Radio },
   { id: 'events', label: 'Events', Icon: Calendar },
 ];
@@ -65,6 +68,7 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
   const [totalUnreadCount, setTotalUnreadCount] = useState<number>(0);
   const [isAddContactOpen, setIsAddContactOpen] = useState<boolean>(false);
   const [groupCreateSignal, setGroupCreateSignal] = useState<number>(0);
+  const [connectCreateSignal, setConnectCreateSignal] = useState<number>(0);
   const [communityCreateSignal, setCommunityCreateSignal] = useState<number>(0);
   const [eventCreateSignal, setEventCreateSignal] = useState<number>(0);
   const [pendingPeer, setPendingPeer] = useState<DirectChatPeer | null>(null);
@@ -183,6 +187,8 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
       setIsAddContactOpen(true);
     } else if (section === 'groups') {
       setGroupCreateSignal((n) => n + 1);
+    } else if (section === 'connect') {
+      setConnectCreateSignal((n) => n + 1);
     } else if (section === 'communities') {
       setCommunityCreateSignal((n) => n + 1);
     } else {
@@ -195,12 +201,11 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
       ? 'Add Contact'
       : section === 'groups'
         ? 'New Group'
-        : section === 'communities'
-          ? 'Add Local Place'
-          : 'Host Event';
-
-  const leftMobileTabs = NAV_ITEMS.slice(0, 2);
-  const rightMobileTabs = NAV_ITEMS.slice(2, 4);
+        : section === 'connect'
+          ? 'Add Skills / Course'
+          : section === 'communities'
+            ? 'Add Local Place'
+            : 'Host Event';
 
   const renderMobileTab = ({
     id,
@@ -352,6 +357,13 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
               onMobileThreadOpenChange={setMobileDetailOpen}
             />
           )}
+          {section === 'connect' && (
+            <ConnectWorkspace
+              myProfile={myProfile}
+              createSignal={connectCreateSignal}
+              onStartDirectChat={handleStartDirectChat}
+            />
+          )}
           {section === 'communities' && (
             <CommunitiesWorkspace
               myProfile={myProfile}
@@ -370,25 +382,23 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
         </main>
       </div>
 
+      {!mobileDetailOpen && section !== 'connect' && (
+        <button
+          type="button"
+          onClick={handleQuickCreate}
+          aria-label={quickCreateLabel}
+          className="lg:hidden fixed bottom-[76px] right-4 z-30 w-12 h-12 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white flex items-center justify-center shadow-[0_8px_20px_rgba(201,70,38,0.45)] ring-2 ring-[#F4F6F7] active:scale-95 transition-transform cursor-pointer"
+        >
+          <Plus className="w-6 h-6" />
+        </button>
+      )}
+
       {!mobileDetailOpen && (
         <nav
           aria-label="Mobile navigation"
           className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[62px] bg-[#141B1E] rounded-t-[26px] shadow-[0_-8px_28px_rgba(11,26,31,0.18)] grid grid-cols-5 items-center px-1"
         >
-          {leftMobileTabs.map(renderMobileTab)}
-
-          <div className="flex items-center justify-center">
-            <button
-              type="button"
-              onClick={handleQuickCreate}
-              aria-label={quickCreateLabel}
-              className="-mt-7 w-13 h-13 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white flex items-center justify-center shadow-[0_8px_20px_rgba(201,70,38,0.45)] ring-4 ring-[#F4F6F7] active:scale-95 transition-transform cursor-pointer"
-            >
-              <Plus className="w-6 h-6" />
-            </button>
-          </div>
-
-          {rightMobileTabs.map(renderMobileTab)}
+          {NAV_ITEMS.map(renderMobileTab)}
         </nav>
       )}
 

@@ -1228,6 +1228,93 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "sticker", "text", "updatedAt"]
+    },
+    "ConnectExpert": {
+      "title": "ConnectExpert",
+      "description": "Topmate-style expert/consultant profile with skills, category, city, and 1-hour session fee.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "uniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "headline": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string" },
+        "customCategory": { "type": "string", "maxLength": 40 },
+        "skills": { "type": "array", "items": { "type": "string" } },
+        "city": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "experienceYears": { "type": "integer" },
+        "hourlyRate": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR", "USD"] },
+        "paymentNote": { "type": "string", "maxLength": 120 },
+        "sessionCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "headline", "bio", "category", "skills", "city", "experienceYears", "hourlyRate", "currency", "sessionCount", "createdAt", "updatedAt"]
+    },
+    "ConnectCourse": {
+      "title": "ConnectCourse",
+      "description": "Udemy-style course with PDF and video lessons sold by a Connect expert.",
+      "type": "object",
+      "properties": {
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "creatorUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 90 },
+        "description": { "type": "string", "maxLength": 600 },
+        "category": { "type": "string" },
+        "customCategory": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 60 },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR", "USD"] },
+        "lessons": { "type": "array", "items": { "type": "object" } },
+        "enrolledCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creatorUid", "creatorName", "title", "description", "category", "price", "currency", "lessons", "enrolledCount", "createdAt", "updatedAt"]
+    },
+    "CourseEnrollment": {
+      "title": "CourseEnrollment",
+      "description": "Buyer enrollment unlocking access to course PDF and video lesson chunks.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "courseId": { "type": "string" },
+        "pricePaid": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR", "USD"] },
+        "paymentStatus": { "type": "string", "enum": ["free", "recorded"] },
+        "enrolledAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "courseId", "pricePaid", "currency", "paymentStatus", "enrolledAt"]
+    },
+    "ConnectBooking": {
+      "title": "ConnectBooking",
+      "description": "1-hour expert consultation booking with hourly rate snapshot and lifecycle status.",
+      "type": "object",
+      "properties": {
+        "expertUid": { "type": "string" },
+        "expertName": { "type": "string" },
+        "expertUniqueId": { "type": "string" },
+        "clientUid": { "type": "string" },
+        "clientName": { "type": "string" },
+        "clientUniqueId": { "type": "string" },
+        "category": { "type": "string" },
+        "city": { "type": "string" },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "bookingDate": { "type": "string" },
+        "startTime": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "hourlyRate": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR", "USD"] },
+        "paymentStatus": { "type": "string", "enum": ["pending_payment", "free"] },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["expertUid", "expertName", "clientUid", "clientName", "category", "city", "topic", "bookingDate", "startTime", "durationMinutes", "hourlyRate", "currency", "paymentStatus", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1366,6 +1453,34 @@
     "/userStatuses/{userId}": {
       "schema": { "$ref": "#/entities/UserAvailabilityStatus" },
       "description": "Slack-style sticker availability status displayed under a user's name (no PII)."
+    },
+    "/connectExperts/{expertUid}": {
+      "schema": { "$ref": "#/entities/ConnectExpert" },
+      "description": "Publicly discoverable consultant/expert profiles with hourly rates."
+    },
+    "/connectCourses/{courseId}": {
+      "schema": { "$ref": "#/entities/ConnectCourse" },
+      "description": "Udemy-style PDF and video courses published by experts."
+    },
+    "/connectCourses/{courseId}/enrollments/{buyerUid}": {
+      "schema": { "$ref": "#/entities/CourseEnrollment" },
+      "description": "Course enrollment records gating access to paid lesson media."
+    },
+    "/connectCourses/{courseId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ChatMediaMeta" },
+      "description": "PDF and video lesson metadata owned by the course creator."
+    },
+    "/connectCourses/{courseId}/media/{mediaId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/ChatMediaChunk" },
+      "description": "Chunked PDF and video course lessons readable strictly by creator, enrolled buyers, or for free courses."
+    },
+    "/connectBookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/ConnectBooking" },
+      "description": "Private 1-hour consultation bookings scoped strictly to expert and client."
+    },
+    "/users/{userId}/enrolledCourses/{courseId}": {
+      "schema": { "$ref": "#/entities/JoinedRef" },
+      "description": "Private index of courses enrolled by the user."
     }
   }
 }
