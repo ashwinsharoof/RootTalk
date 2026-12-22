@@ -50,8 +50,12 @@ export type MessageType =
   | 'photo'
   | 'video'
   | 'document'
+  | 'voice'
   | 'sticker'
-  | 'location';
+  | 'location'
+  | 'event_request';
+
+export type EventJoinRequestStatus = 'pending' | 'accepted' | 'declined';
 
 export interface MessageMediaFields {
   messageType?: MessageType;
@@ -69,6 +73,10 @@ export interface MessageMediaFields {
   locationLng?: number;
   locationAccuracyM?: number;
   locationLabel?: string;
+  eventId?: string;
+  eventTitle?: string;
+  eventRequestUid?: string;
+  eventRequestStatus?: EventJoinRequestStatus;
 }
 
 export interface ChatMessage extends MessageMediaFields {
@@ -164,6 +172,11 @@ export interface CommunityPost {
 }
 
 export type EventCategory =
+  | 'trip'
+  | 'wedding'
+  | 'celebration'
+  | 'meetup'
+  | 'workshop'
   | 'badminton'
   | 'cricket'
   | 'football'
@@ -204,6 +217,18 @@ export interface EventAttendee {
   uniqueId?: string;
   role: 'host' | 'player';
   joinedAt?: Timestamp;
+}
+
+export interface EventJoinRequest {
+  uid: string;
+  displayName: string;
+  uniqueId?: string;
+  note?: string;
+  status: EventJoinRequestStatus;
+  chatId: string;
+  messageId?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export interface DirectChatPeer {

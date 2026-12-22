@@ -64,7 +64,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
     setErrorMsg('');
     const normalized = normalizeUniqueId(idLookupInput);
     if (!isValidUniqueId(normalized)) {
-      setErrorMsg('Enter a valid RootTalk ID (format: RT-XXXX-XXXX).');
+      setErrorMsg('Enter a valid 4-digit RootTalk ID (e.g. 4821).');
       return;
     }
     if (normalized === myProfile.uniqueId) {
@@ -221,7 +221,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                 maxLength={16}
                 value={idLookupInput}
                 onChange={(e) => setIdLookupInput(e.target.value.toUpperCase())}
-                placeholder="RT-XXXX-XXXX"
+                placeholder="e.g. 4821"
                 className="flex-1 min-h-[44px] px-4 rounded-2xl bg-[#F4F6F7] border border-transparent focus:bg-white focus:border-[#C94626] focus:outline-none font-mono tabular-nums tracking-wider text-sm text-[#0E1C21] placeholder:text-[#64747C] transition-colors"
               />
               <button

@@ -11,21 +11,27 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  ChatMessage,
   ChatThread,
   Contact,
   UserIdDirectoryEntry,
   UserProfile,
 } from '../types/chat';
 import {
+  deleteMediaWithChunks,
+  formatMessagePreviewText,
+} from './mediaService';
+import {
   DISPLAY_NAME_MAX_LEN,
   generateUniqueUserId,
+  isLegacyUniqueId,
   isValidUniqueId,
   makeCanonicalChatId,
   MESSAGE_MAX_LEN,
   normalizeUniqueId,
 } from '../utils/userId';
 
-export async function findAvailableUniqueId(maxAttempts = 6): Promise<string> {
+export async function findAvailableUniqueId(maxAttempts = 12): Promise<string> {
   for (let i = 0; i < maxAttempts; i += 1) {
     const candidate = generateUniqueUserId();
     try {
@@ -179,12 +185,51 @@ export async function updateDisplayName(
   }
 }
 
+export async function upgradeToFourDigitId(
+  profile: UserProfile,
+): Promise<UserProfile> {
+  if (!isLegacyUniqueId(profile.uniqueId)) {
+    return profile;
+  }
+
+  const userRef = doc(db, 'users', profile.uid);
+  const cleanName = (profile.displayName || 'User').slice(0, DISPLAY_NAME_MAX_LEN);
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const newId = await findAvailableUniqueId(12);
+    try {
+      const batch = writeBatch(db);
+      batch.update(userRef, {
+        uniqueId: newId,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'userIdDirectory', newId), {
+        uid: profile.uid,
+        uniqueId: newId,
+        displayName: cleanName,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return {
+        ...profile,
+        uniqueId: newId,
+      };
+    } catch (error) {
+      if (attempt === 4) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${profile.uid}`);
+      }
+    }
+  }
+
+  throw new Error('Could not assign a 4-digit ID right now. Please try again.');
+}
+
 export async function lookupUserByUniqueId(
   rawUniqueId: string,
 ): Promise<UserIdDirectoryEntry | null> {
   const normalized = normalizeUniqueId(rawUniqueId);
   if (!isValidUniqueId(normalized)) {
-    throw new Error('Enter a valid RootTalk ID (format: RT-XXXX-XXXX).');
+    throw new Error('Enter a valid 4-digit RootTalk ID (e.g. 4821).');
   }
   const path = `userIdDirectory/${normalized}`;
   try {
@@ -424,3 +469,46 @@ export async function sendChatMessage(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function deleteChatMessage(
+  chatId: string,
+  message: ChatMessage,
+  isLatest: boolean,
+  previousMessage?: ChatMessage | null,
+): Promise<void> {
+  const path = `chats/${chatId}/messages/${message.id}`;
+  try {
+    if (message.mediaId) {
+      await deleteMediaWithChunks(
+        'chats',
+        chatId,
+        message.mediaId,
+        message.mediaChunkCount,
+      );
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'chats', chatId, 'messages', message.id));
+
+    if (isLatest) {
+      const updates: Record<string, unknown> = previousMessage
+        ? {
+            lastMessageText: formatMessagePreviewText(previousMessage),
+            lastMessageSenderId: previousMessage.senderId,
+          }
+        : {
+            lastMessageText: '',
+            lastMessageSenderId: '',
+          };
+      if (previousMessage?.createdAt) {
+        updates.lastMessageAt = previousMessage.createdAt;
+      }
+      batch.update(doc(db, 'chats', chatId), updates);
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

@@ -65,12 +65,14 @@ export const LocationMapBubble: React.FC<LocationMapBubbleProps> = ({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div
-              className={`text-xs font-semibold flex items-center gap-1 truncate ${
+              className={`text-xs font-semibold flex items-start gap-1 ${
                 isMine ? 'text-white' : 'text-[#0E1C21]'
               }`}
             >
-              <MapPin className="w-3.5 h-3.5 shrink-0 text-[#EC6A4A]" />
-              <span className="truncate">{label || 'Current location'}</span>
+              <MapPin className="w-3.5 h-3.5 shrink-0 text-[#EC6A4A] mt-0.5" />
+              <span className="line-clamp-2 leading-snug">
+                {label || 'Current location'}
+              </span>
             </div>
             <div
               className={`font-mono tabular-nums text-[11px] mt-0.5 ${

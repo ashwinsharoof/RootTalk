@@ -463,6 +463,9 @@ export async function submitVerifiedBusinessReview(
   reviewer: UserProfile,
   input: SubmitVerifiedReviewInput,
 ): Promise<void> {
+  if (business.ownerUid === reviewer.uid) {
+    throw new Error('You cannot review your own business listing.');
+  }
   const rating = Math.round(input.rating);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
     throw new Error('Choose a rating between 1 and 5 stars.');

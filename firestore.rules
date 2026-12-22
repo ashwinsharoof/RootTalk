@@ -11,8 +11,16 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidUniqueId(id) {
+    function isFourDigitUniqueId(id) {
+      return id is string && id.size() == 4 && id.matches('^[0-9]{4}$');
+    }
+
+    function isLegacyUniqueId(id) {
       return id is string && id.size() == 12 && id.matches('^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$');
+    }
+
+    function isValidUniqueId(id) {
+      return isFourDigitUniqueId(id) || isLegacyUniqueId(id);
     }
 
     function incoming() {
@@ -58,6 +66,11 @@ service cloud.firestore {
 
     function isValidEventCategory(cat) {
       return cat in [
+        'trip',
+        'wedding',
+        'celebration',
+        'meetup',
+        'workshop',
         'badminton',
         'cricket',
         'football',
@@ -316,6 +329,12 @@ service cloud.firestore {
         'video/mp4',
         'video/webm',
         'video/quicktime',
+        'audio/webm',
+        'audio/ogg',
+        'audio/mp4',
+        'audio/mpeg',
+        'audio/aac',
+        'audio/wav',
         'application/pdf',
         'text/plain',
         'text/csv',
@@ -333,7 +352,7 @@ service cloud.firestore {
     }
 
     function hasValidOptionalMediaFields(data) {
-      return (!('messageType' in data) || data.messageType in ['text', 'photo', 'video', 'document', 'sticker', 'location'])
+      return (!('messageType' in data) || data.messageType in ['text', 'photo', 'video', 'document', 'voice', 'sticker', 'location', 'event_request'])
         && (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() >= 1 && data.stickerId.size() <= 40 && data.stickerId.matches('^[a-z0-9\\-]+$')))
         && (!('mediaId' in data) || isValidId(data.mediaId))
         && (!('mediaMimeType' in data) || isValidMediaMimeType(data.mediaMimeType))
@@ -347,7 +366,11 @@ service cloud.firestore {
         && (!('locationLat' in data) || (data.locationLat is number && data.locationLat >= -90 && data.locationLat <= 90))
         && (!('locationLng' in data) || (data.locationLng is number && data.locationLng >= -180 && data.locationLng <= 180))
         && (!('locationAccuracyM' in data) || (data.locationAccuracyM is number && data.locationAccuracyM >= 0 && data.locationAccuracyM <= 100000))
-        && (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() >= 1 && data.locationLabel.size() <= 160));
+        && (!('locationLabel' in data) || (data.locationLabel is string && data.locationLabel.size() >= 1 && data.locationLabel.size() <= 160))
+        && (!('eventId' in data) || isValidId(data.eventId))
+        && (!('eventTitle' in data) || (data.eventTitle is string && data.eventTitle.size() >= 1 && data.eventTitle.size() <= 80))
+        && (!('eventRequestUid' in data) || isValidId(data.eventRequestUid))
+        && (!('eventRequestStatus' in data) || data.eventRequestStatus in ['pending', 'accepted', 'declined']);
     }
 
     function isValidSessionDescription(desc) {
@@ -490,7 +513,11 @@ service cloud.firestore {
           'locationLat',
           'locationLng',
           'locationAccuracyM',
-          'locationLabel'
+          'locationLabel',
+          'eventId',
+          'eventTitle',
+          'eventRequestUid',
+          'eventRequestStatus'
         ])
         && isValidId(data.senderId)
         && data.senderId == request.auth.uid
@@ -748,6 +775,21 @@ service cloud.firestore {
         && data.joinedAt is timestamp;
     }
 
+    function isValidEventJoinRequest(data, requesterUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'status', 'chatId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'uniqueId', 'note', 'status', 'chatId', 'messageId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == requesterUid
+        && isValidDisplayName(data.displayName)
+        && (!('uniqueId' in data) || isValidUniqueId(data.uniqueId))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 240))
+        && data.status in ['pending', 'accepted', 'declined']
+        && isValidId(data.chatId)
+        && (!('messageId' in data) || isValidId(data.messageId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function currentUtcDateKey() {
       return string(request.time.year())
         + '-'
@@ -868,6 +910,16 @@ service cloud.firestore {
             && (!('phoneNumber' in existing()) || incoming().phoneNumber == existing().phoneNumber)
             && existsAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId))
             && getAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId)).data.uid == request.auth.uid
+          ) ||
+          // Action: One-way upgrade from legacy RT-XXXX-XXXX ID to a 4-digit ID
+          (
+            'uniqueId' in existing()
+            && isLegacyUniqueId(existing().uniqueId)
+            && isFourDigitUniqueId(incoming().uniqueId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['uniqueId', 'updatedAt'])
+            && (!('phoneNumber' in existing()) || incoming().phoneNumber == existing().phoneNumber)
+            && existsAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId))
+            && getAfter(/databases/$(database)/documents/userIdDirectory/$(incoming().uniqueId)).data.uid == request.auth.uid
           )
         );
       allow delete: if false;
@@ -916,6 +968,20 @@ service cloud.firestore {
           && isValidJoinedRef(incoming(), eventId)
           && incoming().joinedAt == request.time
           && existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+      }
+
+      // Private index of events the user requested to join
+      match /requestedEvents/{eventId} {
+        allow get: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(eventId)
+          && isOwner(userId)
+          && isValidJoinedRef(incoming(), eventId)
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/events/$(eventId)/joinRequests/$(userId));
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(eventId) && isOwner(userId);
       }
@@ -1080,6 +1146,12 @@ service cloud.firestore {
                 && incoming().unreadCount1 == 0
                 && incoming().unreadCount0 == ('unreadCount0' in existing() ? existing().unreadCount0 : 0))
             )
+          ) ||
+          // Action: Refresh last message preview when sender deletes latest message
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt'])
+            && existing().lastMessageSenderId == request.auth.uid
+            && (incoming().lastMessageSenderId == '' || incoming().lastMessageSenderId in existing().participantIds)
           )
         );
       allow delete: if false;
@@ -1105,7 +1177,25 @@ service cloud.firestore {
             (existsAfter(/databases/$(database)/documents/chats/$(chatId))
               && request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participantIds)
           );
-        allow update, delete: if false;
+        allow update: if isValidId(chatId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+          && existing().messageType == 'event_request'
+          && existing().eventRequestStatus == 'pending'
+          && existing().senderId != request.auth.uid
+          && 'eventId' in existing()
+          && exists(/databases/$(database)/documents/events/$(existing().eventId))
+          && get(/databases/$(database)/documents/events/$(existing().eventId)).data.hostUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['eventRequestStatus'])
+          && incoming().eventRequestStatus in ['accepted', 'declined'];
+        allow delete: if isValidId(chatId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+          && existing().senderId == request.auth.uid;
       }
 
       match /media/{mediaId} {
@@ -1122,7 +1212,13 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/chats/$(chatId))
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(chatId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+          && existing().ownerUid == request.auth.uid;
 
         match /chunks/{chunkIndex} {
           allow get: if isValidId(chatId)
@@ -1147,7 +1243,14 @@ service cloud.firestore {
               (existsAfter(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId))
                 && getAfter(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId)).data.ownerUid == request.auth.uid)
             );
-          allow update, delete: if false;
+          allow update: if false;
+          allow delete: if isValidId(chatId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/chats/$(chatId))
+            && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+            && exists(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId))
+            && get(/databases/$(database)/documents/chats/$(chatId)/media/$(mediaId)).data.ownerUid == request.auth.uid;
         }
       }
 
@@ -1339,6 +1442,12 @@ service cloud.firestore {
             && !(request.auth.uid in incoming().memberIds)
             && incoming().memberIds.size() == existing().memberIds.size() - 1
             && incoming().memberIds.hasOnly(existing().memberIds)
+          ) ||
+          // Action: Refresh last message preview when sender or admin deletes latest message
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName', 'lastMessageAt'])
+            && (existing().lastMessageSenderId == request.auth.uid || request.auth.uid in existing().adminIds)
+            && (incoming().lastMessageSenderId == '' || isValidId(incoming().lastMessageSenderId))
           )
         );
       allow delete: if false;
@@ -1395,7 +1504,16 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/groups/$(groupId))
           && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(groupId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && (
+            existing().senderId == request.auth.uid ||
+            request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.adminIds
+          );
       }
 
       match /media/{mediaId} {
@@ -1412,7 +1530,16 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/groups/$(groupId))
           && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(groupId)
+          && isValidId(mediaId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+          && (
+            existing().ownerUid == request.auth.uid ||
+            request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.adminIds
+          );
 
         match /chunks/{chunkIndex} {
           allow get: if isValidId(groupId)
@@ -1437,7 +1564,17 @@ service cloud.firestore {
               (existsAfter(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId))
                 && getAfter(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId)).data.ownerUid == request.auth.uid)
             );
-          allow update, delete: if false;
+          allow update: if false;
+          allow delete: if isValidId(groupId)
+            && isValidId(mediaId)
+            && isVerifiedUser()
+            && exists(/databases/$(database)/documents/groups/$(groupId))
+            && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds
+            && exists(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId))
+            && (
+              get(/databases/$(database)/documents/groups/$(groupId)/media/$(mediaId)).data.ownerUid == request.auth.uid ||
+              request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.adminIds
+            );
         }
       }
     }
@@ -1641,6 +1778,13 @@ service cloud.firestore {
             && !exists(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
             && existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
           ) ||
+          // Action: Host adds a RootTalk contact as player (atomic attendee create)
+          (
+            request.auth.uid == existing().hostUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt'])
+            && incoming().participantCount == existing().participantCount + 1
+            && incoming().participantCount <= existing().maxPlayers
+          ) ||
           // Action: Non-host leaves open event (atomic attendee delete)
           (
             request.auth.uid != existing().hostUid
@@ -1683,16 +1827,30 @@ service cloud.firestore {
         allow create: if isValidId(eventId)
           && isValidId(attendeeUid)
           && isVerifiedUser()
-          && attendeeUid == request.auth.uid
           && isValidEventAttendee(incoming(), attendeeUid)
           && incoming().joinedAt == request.time
           && existsAfter(/databases/$(database)/documents/events/$(eventId))
           && getAfter(/databases/$(database)/documents/events/$(eventId)).data.status == 'open'
           && (
-            (getAfter(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
-              && incoming().role == 'host') ||
-            (getAfter(/databases/$(database)/documents/events/$(eventId)).data.hostUid != request.auth.uid
+            (attendeeUid == request.auth.uid
+              && (
+                (getAfter(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
+                  && incoming().role == 'host') ||
+                (getAfter(/databases/$(database)/documents/events/$(eventId)).data.hostUid != request.auth.uid
+                  && incoming().role == 'player'
+                  && getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantCount
+                    == get(/databases/$(database)/documents/events/$(eventId)).data.participantCount + 1)
+              )
+            ) ||
+            (attendeeUid != request.auth.uid
+              && exists(/databases/$(database)/documents/events/$(eventId))
+              && getAfter(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
               && incoming().role == 'player'
+              && (
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)/contacts/$(attendeeUid)) ||
+                (existsAfter(/databases/$(database)/documents/events/$(eventId)/joinRequests/$(attendeeUid))
+                  && getAfter(/databases/$(database)/documents/events/$(eventId)/joinRequests/$(attendeeUid)).data.status == 'accepted')
+              )
               && getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantCount
                 == get(/databases/$(database)/documents/events/$(eventId)).data.participantCount + 1)
           );
@@ -1706,6 +1864,49 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/events/$(eventId)).data.hostUid != request.auth.uid
           && getAfter(/databases/$(database)/documents/events/$(eventId)).data.participantCount
             == get(/databases/$(database)/documents/events/$(eventId)).data.participantCount - 1;
+      }
+
+      match /joinRequests/{requesterUid} {
+        allow get: if isValidId(eventId)
+          && isValidId(requesterUid)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/events/$(eventId))
+          && (
+            requesterUid == request.auth.uid ||
+            get(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
+          );
+        allow list: if isValidId(eventId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/events/$(eventId))
+          && get(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid;
+        allow create: if isValidId(eventId)
+          && isValidId(requesterUid)
+          && isVerifiedUser()
+          && requesterUid == request.auth.uid
+          && isValidEventJoinRequest(incoming(), requesterUid)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/events/$(eventId))
+          && get(/databases/$(database)/documents/events/$(eventId)).data.status == 'open'
+          && get(/databases/$(database)/documents/events/$(eventId)).data.hostUid != request.auth.uid
+          && get(/databases/$(database)/documents/events/$(eventId)).data.participantCount
+            < get(/databases/$(database)/documents/events/$(eventId)).data.maxPlayers;
+        allow update: if isValidId(eventId)
+          && isValidId(requesterUid)
+          && isVerifiedUser()
+          && isValidEventJoinRequest(incoming(), requesterUid)
+          && exists(/databases/$(database)/documents/events/$(eventId))
+          && get(/databases/$(database)/documents/events/$(eventId)).data.hostUid == request.auth.uid
+          && existing().status == 'pending'
+          && incoming().status in ['accepted', 'declined']
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(eventId)
+          && isValidId(requesterUid)
+          && isVerifiedUser()
+          && requesterUid == request.auth.uid
+          && existing().status == 'pending';
       }
     }
 
@@ -1742,9 +1943,10 @@ service cloud.firestore {
             && incoming().reviewCount == existing().reviewCount
             && (incoming().category != 'other' || ('customCategory' in incoming() && incoming().customCategory is string && incoming().customCategory.size() >= 1))
           ) ||
-          // Action: Verified user adds an on-site review (atomic review doc create)
+          // Action: Verified user adds an on-site review (atomic review doc create; business owner cannot self-review)
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'reviewCount', 'updatedAt'])
+            request.auth.uid != existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'reviewCount', 'updatedAt'])
             && incoming().reviewCount == existing().reviewCount + 1
             && !exists(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid))
             && existsAfter(/databases/$(database)/documents/localBusinesses/$(businessId)/reviews/$(request.auth.uid))
@@ -1770,6 +1972,7 @@ service cloud.firestore {
           && isValidBusinessReview(incoming(), reviewerUid)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/localBusinesses/$(businessId))
+          && get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.ownerUid != request.auth.uid
           && math.abs(incoming().reviewerLat - get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.lat) <= 0.003
           && math.abs(incoming().reviewerLng - get(/databases/$(database)/documents/localBusinesses/$(businessId)).data.lng) <= 0.006
           && getAfter(/databases/$(database)/documents/localBusinesses/$(businessId)).data.reviewCount

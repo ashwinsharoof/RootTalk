@@ -8,6 +8,7 @@ import {
   Loader2,
   Lock,
   MessageSquare,
+  Share2,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +42,7 @@ interface ConnectCoursePlayerModalProps {
   isEnrolled: boolean;
   onClose: () => void;
   onStartDirectChat: (peer: DirectChatPeer) => void;
+  onShare?: (course: ConnectCourse) => void;
 }
 
 export const ConnectCoursePlayerModal: React.FC<ConnectCoursePlayerModalProps> = ({
@@ -49,6 +51,7 @@ export const ConnectCoursePlayerModal: React.FC<ConnectCoursePlayerModalProps> =
   isEnrolled,
   onClose,
   onStartDirectChat,
+  onShare,
 }) => {
   const [activeLesson, setActiveLesson] = useState<CourseLesson | null>(null);
   const [lessonUrl, setLessonUrl] = useState<string | null>(null);
@@ -187,14 +190,27 @@ export const ConnectCoursePlayerModal: React.FC<ConnectCoursePlayerModalProps> =
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close course viewer"
-            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-full text-[#64747C] hover:text-[#0E1C21] hover:bg-[#F4F6F7] cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {onShare && (
+              <button
+                type="button"
+                onClick={() => onShare(course)}
+                aria-label="Share course to status or chat"
+                title="Share to Status or Chat"
+                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-full text-[#64747C] hover:text-[#C94626] hover:bg-[#FDF1EE] cursor-pointer transition-colors"
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close course viewer"
+              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-full text-[#64747C] hover:text-[#0E1C21] hover:bg-[#F4F6F7] cursor-pointer shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-5">

@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -13,6 +14,7 @@ import { buildSortedParticipants } from './chatService';
 import type { DirectChatPeer, UserProfile } from '../types/chat';
 import {
   base64ToBlobUrl,
+  formatDurationCompact,
   type PreparedMedia,
 } from '../utils/media';
 import { getStickerById } from '../utils/stickers';
@@ -39,6 +41,96 @@ export function primeMediaUrlCache(
   const url = URL.createObjectURL(blob);
   blobUrlCache.set(key, url);
   return url;
+}
+
+export function evictMediaUrlCache(
+  scope: MediaScope,
+  parentId: string,
+  mediaId: string,
+): void {
+  const key = `${scope}/${parentId}/${mediaId}`;
+  const existing = blobUrlCache.get(key);
+  if (existing) {
+    URL.revokeObjectURL(existing);
+    blobUrlCache.delete(key);
+  }
+}
+
+export async function deleteMediaWithChunks(
+  scope: MediaScope,
+  parentId: string,
+  mediaId: string,
+  chunkCount?: number,
+): Promise<void> {
+  const count = Math.max(0, Math.min(16, chunkCount ?? 0));
+  try {
+    if (count > 0) {
+      const batch = writeBatch(db);
+      for (let i = 0; i < count; i += 1) {
+        batch.delete(
+          doc(db, scope, parentId, 'media', mediaId, 'chunks', String(i)),
+        );
+      }
+      await batch.commit();
+    } else {
+      const snap = await getDocs(
+        collection(db, scope, parentId, 'media', mediaId, 'chunks'),
+      );
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+    await deleteDoc(doc(db, scope, parentId, 'media', mediaId));
+    evictMediaUrlCache(scope, parentId, mediaId);
+  } catch {
+    // Best-effort cleanup; the message itself will still be removed
+  }
+}
+
+export function formatMessagePreviewText(msg: {
+  text: string;
+  messageType?: string;
+  mediaFileName?: string;
+  mediaDurationSec?: number;
+  locationLabel?: string;
+  eventTitle?: string;
+}): string {
+  const type = msg.messageType ?? 'text';
+  const durationLabel = formatDurationCompact(msg.mediaDurationSec);
+  if (type === 'voice') {
+    return durationLabel ? `Voice message (${durationLabel})` : 'Voice message';
+  }
+  if (type === 'video') {
+    const isVideoNote = Boolean(msg.mediaFileName?.startsWith('video-message.'));
+    const label = isVideoNote ? 'Video message' : 'Video';
+    return isVideoNote && durationLabel
+      ? `${label} (${durationLabel})`
+      : msg.text && msg.text !== label
+        ? `${label}: ${msg.text}`.slice(0, 1000)
+        : label;
+  }
+  if (type === 'photo') {
+    return msg.text && msg.text !== 'Photo'
+      ? `Photo: ${msg.text}`.slice(0, 1000)
+      : 'Photo';
+  }
+  if (type === 'document') {
+    const name = msg.mediaFileName || msg.text || 'Document';
+    return `Document: ${name}`.slice(0, 1000);
+  }
+  if (type === 'location') {
+    return msg.locationLabel
+      ? `Location: ${msg.locationLabel}`.slice(0, 1000)
+      : 'Location';
+  }
+  if (type === 'event_request') {
+    return msg.eventTitle
+      ? `Event request: ${msg.eventTitle}`.slice(0, 1000)
+      : 'Event join request';
+  }
+  return (msg.text || '').slice(0, 1000);
 }
 
 export async function fetchMediaBlobUrl(
@@ -125,7 +217,7 @@ async function uploadMediaChunks(
 }
 
 function buildMediaMessageFields(
-  mediaType: 'photo' | 'video' | 'document',
+  mediaType: 'photo' | 'video' | 'document' | 'voice',
   mediaId: string,
   prepared: PreparedMedia,
 ): Record<string, unknown> {
@@ -147,7 +239,7 @@ function buildMediaMessageFields(
 export async function sendDirectMediaMessage(
   myProfile: UserProfile,
   peer: DirectChatPeer,
-  mediaType: 'photo' | 'video' | 'document',
+  mediaType: 'photo' | 'video' | 'document' | 'voice',
   prepared: PreparedMedia,
   caption: string,
   onProgress?: (percent: number) => void,
@@ -183,21 +275,35 @@ export async function sendDirectMediaMessage(
     onProgress,
   );
 
+  const isVideoNote =
+    mediaType === 'video' && prepared.fileName.startsWith('video-message.');
   const label =
     mediaType === 'photo'
       ? 'Photo'
       : mediaType === 'video'
-        ? 'Video'
-        : 'Document';
+        ? isVideoNote
+          ? 'Video message'
+          : 'Video'
+        : mediaType === 'voice'
+          ? 'Voice message'
+          : 'Document';
+  const durationLabel =
+    mediaType === 'voice' || isVideoNote
+      ? formatDurationCompact(prepared.durationSec)
+      : '';
   const cleanCaption = caption.trim().slice(0, MESSAGE_MAX_LEN);
   const bodyText =
     cleanCaption || (mediaType === 'document' ? prepared.fileName : label);
   const preview =
     mediaType === 'document'
       ? `${label}: ${prepared.fileName}`
-      : cleanCaption
-        ? `${label}: ${cleanCaption}`
-        : label;
+      : mediaType === 'voice' || isVideoNote
+        ? durationLabel
+          ? `${label} (${durationLabel})`
+          : label
+        : cleanCaption
+          ? `${label}: ${cleanCaption}`
+          : label;
 
   const msgRef = doc(collection(db, 'chats', meta.chatId, 'messages'));
   try {
@@ -289,7 +395,7 @@ export async function sendDirectStickerMessage(
 export async function sendGroupMediaMessage(
   groupId: string,
   sender: UserProfile,
-  mediaType: 'photo' | 'video' | 'document',
+  mediaType: 'photo' | 'video' | 'document' | 'voice',
   prepared: PreparedMedia,
   caption: string,
   onProgress?: (percent: number) => void,
@@ -302,21 +408,35 @@ export async function sendGroupMediaMessage(
     onProgress,
   );
 
+  const isVideoNote =
+    mediaType === 'video' && prepared.fileName.startsWith('video-message.');
   const label =
     mediaType === 'photo'
       ? 'Photo'
       : mediaType === 'video'
-        ? 'Video'
-        : 'Document';
+        ? isVideoNote
+          ? 'Video message'
+          : 'Video'
+        : mediaType === 'voice'
+          ? 'Voice message'
+          : 'Document';
+  const durationLabel =
+    mediaType === 'voice' || isVideoNote
+      ? formatDurationCompact(prepared.durationSec)
+      : '';
   const cleanCaption = caption.trim().slice(0, MESSAGE_MAX_LEN);
   const bodyText =
     cleanCaption || (mediaType === 'document' ? prepared.fileName : label);
   const preview =
     mediaType === 'document'
       ? `${label}: ${prepared.fileName}`
-      : cleanCaption
-        ? `${label}: ${cleanCaption}`
-        : label;
+      : mediaType === 'voice' || isVideoNote
+        ? durationLabel
+          ? `${label} (${durationLabel})`
+          : label
+        : cleanCaption
+          ? `${label}: ${cleanCaption}`
+          : label;
   const senderName = sender.displayName.slice(0, DISPLAY_NAME_MAX_LEN);
 
   const groupRef = doc(db, 'groups', groupId);

@@ -450,3 +450,196 @@ export function getDocumentTypeBadge(
   }
   return { label: ext === 'txt' || mimeType === 'text/plain' ? 'TXT' : 'FILE', colorClass: 'bg-white/10 text-[#E5E7EB] border-white/15' };
 }
+
+export const MAX_VOICE_BYTES = 4 * 1024 * 1024; // 4 MB max voice note for Firestore chunk sync
+export const MAX_VOICE_DURATION_SEC = 180; // 3 minutes max per voice message
+
+export const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/aac',
+  'audio/wav',
+]);
+
+const AUDIO_MIME_TO_EXT: Record<string, string> = {
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/aac': 'aac',
+  'audio/wav': 'wav',
+};
+
+export function pickSupportedAudioMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return '';
+}
+
+export function normalizeAudioMimeType(rawMime?: string): string {
+  const base = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (ALLOWED_AUDIO_MIMES.has(base)) {
+    return base;
+  }
+  if (base === 'video/webm') return 'audio/webm';
+  if (base === 'video/mp4' || base === 'audio/x-m4a' || base === 'audio/m4a') {
+    return 'audio/mp4';
+  }
+  if (base === 'audio/x-wav') return 'audio/wav';
+  if (base === 'audio/mp3') return 'audio/mpeg';
+  return 'audio/webm';
+}
+
+export async function prepareVoiceBlob(
+  blob: Blob,
+  durationSec: number,
+  preferredMime?: string,
+): Promise<PreparedMedia> {
+  if (!blob || blob.size < 1) {
+    throw new Error('Recording is empty. Please try speaking again.');
+  }
+  if (blob.size > MAX_VOICE_BYTES) {
+    throw new Error('Voice message is too large (max 4 MB). Try a shorter recording.');
+  }
+
+  const mimeType = normalizeAudioMimeType(blob.type || preferredMime);
+  const ext = AUDIO_MIME_TO_EXT[mimeType] || 'webm';
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 0
+    ? Math.min(MAX_VOICE_DURATION_SEC, Math.round(durationSec * 10) / 10)
+    : undefined;
+
+  const normalizedBlob = blob.slice(0, blob.size, mimeType);
+  const base64 = await blobToBase64(normalizedBlob);
+  const chunks = sliceIntoChunks(base64);
+  if (chunks.length < 1 || chunks.length > MAX_MEDIA_CHUNKS) {
+    throw new Error('Voice message exceeds maximum upload size.');
+  }
+
+  return {
+    blob: normalizedBlob,
+    mimeType,
+    fileName: `voice-message.${ext}`,
+    durationSec: safeDuration,
+    chunks,
+    totalBytes: normalizedBlob.size,
+  };
+}
+
+export function buildWaveformBars(seed: string, count = 28): number[] {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bars: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    hash ^= i * 31 + 17;
+    hash = Math.imul(hash, 16777619);
+    const normalized = ((hash >>> 0) % 100) / 100;
+    const pos = i / Math.max(1, count - 1);
+    const envelope = 0.45 + 0.55 * Math.sin(Math.PI * pos);
+    const height = Math.max(0.22, Math.min(1, (0.28 + normalized * 0.72) * envelope));
+    bars.push(height);
+  }
+  return bars;
+}
+
+export const MAX_VIDEO_NOTE_DURATION_SEC = 30; // 30s max for instant hold-to-record video messages
+
+const VIDEO_MIME_TO_EXT: Record<string, string> = {
+  'video/webm': 'webm',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+};
+
+export function pickSupportedVideoMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9,opus',
+    'video/webm',
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return '';
+}
+
+export function normalizeVideoMimeType(rawMime?: string): string {
+  const base = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (ALLOWED_VIDEO_MIMES.has(base)) {
+    return base;
+  }
+  if (base === 'audio/webm') return 'video/webm';
+  if (base === 'audio/mp4') return 'video/mp4';
+  return 'video/webm';
+}
+
+export async function prepareRecordedVideoBlob(
+  blob: Blob,
+  durationSec: number,
+  meta: {
+    width?: number;
+    height?: number;
+    posterDataUrl?: string;
+    preferredMime?: string;
+  } = {},
+): Promise<PreparedMedia> {
+  if (!blob || blob.size < 1) {
+    throw new Error('Video recording is empty. Please try again.');
+  }
+  if (blob.size > MAX_VIDEO_BYTES) {
+    throw new Error('Video message is too large (max 4 MB). Try a shorter clip.');
+  }
+
+  const mimeType = normalizeVideoMimeType(blob.type || meta.preferredMime);
+  const ext = VIDEO_MIME_TO_EXT[mimeType] || 'webm';
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 0
+    ? Math.min(MAX_VIDEO_NOTE_DURATION_SEC, Math.round(durationSec * 10) / 10)
+    : undefined;
+
+  const normalizedBlob = blob.slice(0, blob.size, mimeType);
+  const base64 = await blobToBase64(normalizedBlob);
+  const chunks = sliceIntoChunks(base64);
+  if (chunks.length < 1 || chunks.length > MAX_MEDIA_CHUNKS) {
+    throw new Error('Video message exceeds maximum upload size.');
+  }
+
+  return {
+    blob: normalizedBlob,
+    mimeType,
+    fileName: `video-message.${ext}`,
+    width: meta.width && meta.width > 0 ? meta.width : undefined,
+    height: meta.height && meta.height > 0 ? meta.height : undefined,
+    durationSec: safeDuration,
+    posterDataUrl:
+      meta.posterDataUrl && meta.posterDataUrl.length <= 85000
+        ? meta.posterDataUrl
+        : undefined,
+    chunks,
+    totalBytes: normalizedBlob.size,
+  };
+}
+
+

@@ -6,8 +6,12 @@ import {
 } from '@vis.gl/react-google-maps';
 import {
   collection,
+  doc,
+  getDoc,
+  getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   where,
 } from 'firebase/firestore';
@@ -15,26 +19,35 @@ import {
   Calendar,
   CalendarPlus,
   Check,
+  Clock,
   Crosshair,
   ExternalLink,
   Loader2,
   MapPin,
   MessageSquare,
   Search,
+  Share2,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  addContactToEvent,
+  cancelEventJoinRequest,
   cancelLocalEvent,
-  joinLocalEvent,
   leaveLocalEvent,
+  requestToJoinEvent,
+  respondToEventJoinRequest,
 } from '../services/eventService';
 import { buildGoogleMapsExternalUrl } from '../services/locationService';
 import type {
+  Contact,
   DirectChatPeer,
   EventAttendee,
   EventCategory,
+  EventJoinRequest,
+  EventJoinRequestStatus,
   LocalEvent,
   UserProfile,
 } from '../types/chat';
@@ -45,8 +58,13 @@ import {
   type GeoPoint,
 } from '../utils/geo';
 import {
+  localEventToShareable,
+  type ShareableContent,
+} from '../utils/shareCard';
+import {
   EVENT_CATEGORIES,
   EVENT_RANGE_OPTIONS_KM,
+  EVENT_REQUEST_NOTE_MAX_LEN,
   formatEventSchedule,
   getEventCategoryLabel,
   isSafeHttpUrl,
@@ -54,6 +72,7 @@ import {
 } from '../utils/social';
 import { getInitials } from '../utils/userId';
 import { CreateEventModal } from './CreateEventModal';
+import { ShareContentModal } from './ShareContentModal';
 
 const MAPS_KEY_PRESENT = Boolean(
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim(),
@@ -100,6 +119,13 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
   const [events, setEvents] = useState<LocalEvent[]>([]);
   const [eventsLoaded, setEventsLoaded] = useState<boolean>(false);
   const [joinedIds, setJoinedIds] = useState<Set<string>>(() => new Set());
+  const [requestedEventIds, setRequestedEventIds] = useState<string[]>([]);
+  const [myRequestStatusByEventId, setMyRequestStatusByEventId] = useState<
+    Record<string, EventJoinRequestStatus>
+  >({});
+  const [myAcceptedEventIds, setMyAcceptedEventIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [categoryFilter, setCategoryFilter] = useState<EventCategory | 'all'>('all');
   const [scopeFilter, setScopeFilter] = useState<'all' | 'mine'>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -111,9 +137,27 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [attendees, setAttendees] = useState<EventAttendee[]>([]);
   const [attendeesLoading, setAttendeesLoading] = useState<boolean>(false);
+  const [hostRequests, setHostRequests] = useState<EventJoinRequest[]>([]);
+  const [hostRequestsLoading, setHostRequestsLoading] = useState<boolean>(false);
   const [busyEventId, setBusyEventId] = useState<string | null>(null);
+  const [busyRequestUid, setBusyRequestUid] = useState<string | null>(null);
+  const [requestNote, setRequestNote] = useState<string>('');
+  const [requestNotice, setRequestNotice] = useState<{
+    eventTitle: string;
+    hostName: string;
+    hostUid: string;
+    hostUniqueId?: string;
+  } | null>(null);
   const [actionError, setActionError] = useState<string>('');
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
+  const [sharingItem, setSharingItem] = useState<{
+    item: ShareableContent;
+    heading?: string;
+  } | null>(null);
+  const [showAddContactPicker, setShowAddContactPicker] = useState<boolean>(false);
+  const [myContacts, setMyContacts] = useState<Contact[]>([]);
+  const [contactsLoading, setContactsLoading] = useState<boolean>(false);
+  const [addingContactUid, setAddingContactUid] = useState<string | null>(null);
 
   const uid = myProfile.uid;
 
@@ -122,6 +166,30 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
       setIsCreateOpen(true);
     }
   }, [createSignal]);
+
+  // Silently detect user location on mount so nearby events always show distance & sort nearest-first
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    let active = true;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!active) return;
+        setUserLocation((prev) =>
+          prev ?? {
+            lat: Number(pos.coords.latitude.toFixed(5)),
+            lng: Number(pos.coords.longitude.toFixed(5)),
+          },
+        );
+      },
+      () => {
+        // Silent fallback when permission is denied or unavailable
+      },
+      { enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const q = query(
@@ -170,12 +238,124 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
     return unsub;
   }, [uid]);
 
+  useEffect(() => {
+    const q = query(collection(db, 'users', uid, 'requestedEvents'), limit(25));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setRequestedEventIds(snap.docs.map((d) => d.id));
+      },
+      () => {
+        // Keep UI usable if requestedEvents cannot be read
+      },
+    );
+    return unsub;
+  }, [uid]);
+
+  // Keep live request status synced for each event the user requested to join
+  useEffect(() => {
+    if (requestedEventIds.length === 0) {
+      setMyRequestStatusByEventId({});
+      setMyAcceptedEventIds(new Set());
+      return;
+    }
+
+    let cancelled = false;
+    const unsubs: Array<() => void> = [];
+    const activeIds = new Set(requestedEventIds);
+
+    setMyRequestStatusByEventId((prev) => {
+      const next: Record<string, EventJoinRequestStatus> = {};
+      for (const id of requestedEventIds) {
+        if (prev[id]) next[id] = prev[id];
+      }
+      return next;
+    });
+    setMyAcceptedEventIds((prev) => {
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (activeIds.has(id)) next.add(id);
+      }
+      return next;
+    });
+
+    for (const eventId of requestedEventIds) {
+      const reqRef = doc(db, 'events', eventId, 'joinRequests', uid);
+      const unsub = onSnapshot(
+        reqRef,
+        (snap) => {
+          if (cancelled) return;
+          if (!snap.exists()) {
+            setMyRequestStatusByEventId((prev) => {
+              if (!(eventId in prev)) return prev;
+              const next = { ...prev };
+              delete next[eventId];
+              return next;
+            });
+            setMyAcceptedEventIds((prev) => {
+              if (!prev.has(eventId)) return prev;
+              const next = new Set(prev);
+              next.delete(eventId);
+              return next;
+            });
+            return;
+          }
+          const data = snap.data() as EventJoinRequest;
+          setMyRequestStatusByEventId((prev) =>
+            prev[eventId] === data.status ? prev : { ...prev, [eventId]: data.status },
+          );
+          if (data.status === 'accepted') {
+            getDoc(doc(db, 'events', eventId, 'attendees', uid))
+              .then((attSnap) => {
+                if (cancelled) return;
+                setMyAcceptedEventIds((prev) => {
+                  const has = prev.has(eventId);
+                  if (attSnap.exists() && !has) {
+                    const next = new Set(prev);
+                    next.add(eventId);
+                    return next;
+                  }
+                  if (!attSnap.exists() && has) {
+                    const next = new Set(prev);
+                    next.delete(eventId);
+                    return next;
+                  }
+                  return prev;
+                });
+              })
+              .catch(() => {
+                // Non-fatal
+              });
+          } else {
+            setMyAcceptedEventIds((prev) => {
+              if (!prev.has(eventId)) return prev;
+              const next = new Set(prev);
+              next.delete(eventId);
+              return next;
+            });
+          }
+        },
+        () => {
+          // Event may have been removed or inaccessible
+        },
+      );
+      unsubs.push(unsub);
+    }
+
+    return () => {
+      cancelled = true;
+      for (const unsub of unsubs) unsub();
+    };
+  }, [requestedEventIds, uid]);
+
   const selectedEvent = useMemo(
     () => events.find((e) => e.id === selectedEventId) ?? null,
     [events, selectedEventId],
   );
 
   useEffect(() => {
+    setShowAddContactPicker(false);
+    setRequestNote('');
     if (!selectedEventId) {
       setAttendees([]);
       return;
@@ -212,6 +392,89 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
     return unsub;
   }, [selectedEventId]);
 
+  const isSelectedHost = selectedEvent?.hostUid === uid;
+
+  // Live pending join requests list for the event host inside the detail modal
+  useEffect(() => {
+    if (!selectedEventId || !isSelectedHost) {
+      setHostRequests([]);
+      setHostRequestsLoading(false);
+      return;
+    }
+
+    setHostRequestsLoading(true);
+    const q = query(
+      collection(db, 'events', selectedEventId, 'joinRequests'),
+      limit(100),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as EventJoinRequest)
+          .sort((a, b) => {
+            const ta = a.createdAt?.toMillis() ?? 0;
+            const tb = b.createdAt?.toMillis() ?? 0;
+            return tb - ta;
+          });
+        setHostRequests(list);
+        setHostRequestsLoading(false);
+      },
+      () => {
+        setHostRequests([]);
+        setHostRequestsLoading(false);
+      },
+    );
+    return unsub;
+  }, [selectedEventId, isSelectedHost]);
+
+  const handleOpenAddContactPicker = async () => {
+    if (showAddContactPicker) {
+      setShowAddContactPicker(false);
+      return;
+    }
+    setShowAddContactPicker(true);
+    setContactsLoading(true);
+    setActionError('');
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'users', uid, 'contacts'),
+          orderBy('nickname', 'asc'),
+          limit(100),
+        ),
+      );
+      setMyContacts(
+        snap.docs
+          .map((d) => d.data() as Contact)
+          .filter((c) => c.contactUid && c.contactUid !== uid),
+      );
+    } catch {
+      setActionError('Could not load your RootTalk contacts.');
+    } finally {
+      setContactsLoading(false);
+    }
+  };
+
+  const handleHostAddContact = async (ev: LocalEvent, contact: Contact) => {
+    if (addingContactUid || ev.participantCount >= ev.maxPlayers) return;
+    setAddingContactUid(contact.contactUid);
+    setActionError('');
+    try {
+      await addContactToEvent(ev.id, {
+        uid: contact.contactUid,
+        displayName: contact.nickname,
+        uniqueId: contact.uniqueId,
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Could not add contact to event.',
+      );
+    } finally {
+      setAddingContactUid(null);
+    }
+  };
+
   const availableCities = useMemo(() => {
     const map = new Map<string, string>();
     for (const ev of events) {
@@ -239,6 +502,21 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
     return map;
   }, [events, userLocation]);
 
+  const myEventsCount = useMemo(() => {
+    let count = 0;
+    for (const ev of events) {
+      if (
+        ev.hostUid === uid ||
+        joinedIds.has(ev.id) ||
+        myAcceptedEventIds.has(ev.id) ||
+        myRequestStatusByEventId[ev.id] === 'pending'
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [events, uid, joinedIds, myAcceptedEventIds, myRequestStatusByEventId]);
+
   const filteredEvents = useMemo(() => {
     const terms = searchTerm
       .toLowerCase()
@@ -252,8 +530,13 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
       if (categoryFilter !== 'all' && ev.category !== categoryFilter) {
         return false;
       }
-      if (scopeFilter === 'mine' && !joinedIds.has(ev.id) && ev.hostUid !== uid) {
-        return false;
+      if (scopeFilter === 'mine') {
+        const isMine =
+          ev.hostUid === uid ||
+          joinedIds.has(ev.id) ||
+          myAcceptedEventIds.has(ev.id) ||
+          myRequestStatusByEventId[ev.id] === 'pending';
+        if (!isMine) return false;
       }
       if (targetCityKey) {
         const evCityKey = normalizeCityKey(ev.city);
@@ -284,11 +567,14 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
       return terms.every((t) => haystack.includes(t));
     });
 
-    if (maxMeters !== null) {
+    if (userLocation !== null) {
       return [...list].sort((a, b) => {
         const da = distancesByEventId.get(a.id) ?? Number.POSITIVE_INFINITY;
         const dbDist = distancesByEventId.get(b.id) ?? Number.POSITIVE_INFINITY;
-        return da - dbDist;
+        if (da !== dbDist) return da - dbDist;
+        return `${a.eventDate} ${a.eventTime}`.localeCompare(
+          `${b.eventDate} ${b.eventTime}`,
+        );
       });
     }
     return list;
@@ -297,6 +583,8 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
     categoryFilter,
     scopeFilter,
     joinedIds,
+    myAcceptedEventIds,
+    myRequestStatusByEventId,
     uid,
     cityFilter,
     rangeKm,
@@ -355,23 +643,105 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
     setLocationError('');
   };
 
-  const handleToggleJoin = async (event: LocalEvent, e?: React.MouseEvent) => {
+  const handleRequestJoin = async (
+    event: LocalEvent,
+    optionalNote?: string,
+    e?: React.MouseEvent,
+  ) => {
     e?.stopPropagation();
+    if (event.hostUid === uid || busyEventId) return;
+    if (event.participantCount >= event.maxPlayers) {
+      setActionError('This event is already full.');
+      return;
+    }
+    setActionError('');
+    setBusyEventId(event.id);
+    try {
+      await requestToJoinEvent(event, myProfile, optionalNote);
+      setMyRequestStatusByEventId((prev) => ({ ...prev, [event.id]: 'pending' }));
+      setRequestNote('');
+      setRequestNotice({
+        eventTitle: event.title,
+        hostName: event.hostName,
+        hostUid: event.hostUid,
+        hostUniqueId: event.hostUniqueId,
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Could not send join request.',
+      );
+    } finally {
+      setBusyEventId(null);
+    }
+  };
+
+  const handleCancelRequest = async (event: LocalEvent, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (busyEventId) return;
+    setActionError('');
+    setBusyEventId(event.id);
+    try {
+      await cancelEventJoinRequest(event.id, uid);
+      setMyRequestStatusByEventId((prev) => {
+        const next = { ...prev };
+        delete next[event.id];
+        return next;
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Could not cancel request.',
+      );
+    } finally {
+      setBusyEventId(null);
+    }
+  };
+
+  const handleLeaveEvent = async (event: LocalEvent) => {
     if (event.hostUid === uid || busyEventId) return;
     setActionError('');
     setBusyEventId(event.id);
     try {
-      if (joinedIds.has(event.id)) {
-        await leaveLocalEvent(event, uid);
-      } else {
-        await joinLocalEvent(event, myProfile);
-      }
+      await leaveLocalEvent(event, uid);
+      setMyAcceptedEventIds((prev) => {
+        if (!prev.has(event.id)) return prev;
+        const next = new Set(prev);
+        next.delete(event.id);
+        return next;
+      });
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Unable to update your spot.',
+        err instanceof Error ? err.message : 'Unable to leave this event.',
       );
     } finally {
       setBusyEventId(null);
+    }
+  };
+
+  const handleHostRespondRequest = async (
+    event: LocalEvent,
+    req: EventJoinRequest,
+    decision: 'accepted' | 'declined',
+  ) => {
+    if (busyRequestUid) return;
+    setActionError('');
+    setBusyRequestUid(req.uid);
+    try {
+      await respondToEventJoinRequest(myProfile, {
+        eventId: event.id,
+        eventTitle: event.title,
+        requesterUid: req.uid,
+        requesterName: req.displayName,
+        requesterUniqueId: req.uniqueId,
+        chatId: req.chatId,
+        messageId: req.messageId,
+        decision,
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Could not respond to join request.',
+      );
+    } finally {
+      setBusyRequestUid(null);
     }
   };
 
@@ -392,7 +762,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
   };
 
   const defaultModalCategory: EventCategory =
-    categoryFilter === 'all' ? 'badminton' : categoryFilter;
+    categoryFilter === 'all' ? 'trip' : categoryFilter;
   const activeCityTrimmed = cityFilter.trim();
   const hasLocationFilter =
     Boolean(activeCityTrimmed) || (rangeKm !== null && userLocation !== null);
@@ -406,7 +776,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
               Events
             </h1>
             <p className="text-xs text-white/75 mt-0.5">
-              Filter by city or km range from your current location and join in
+              Host trips, weddings, meetups &amp; more — see nearby events with distance
             </p>
           </div>
 
@@ -421,7 +791,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                     : 'text-white/80 hover:text-white'
                 }`}
               >
-                All Games
+                All Events
               </button>
               <button
                 type="button"
@@ -432,7 +802,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                     : 'text-white/80 hover:text-white'
                 }`}
               >
-                My Games ({joinedIds.size})
+                My Events ({myEventsCount})
               </button>
             </div>
 
@@ -454,7 +824,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search title, venue, or host"
+              placeholder="Search trip, wedding, venue, or host"
               className="w-full min-h-[40px] pl-10 pr-4 rounded-full bg-white/10 border border-white/15 focus:bg-white/15 focus:border-[#EC6A4A] focus:outline-none text-sm text-white placeholder:text-white/55 transition-colors"
             />
           </div>
@@ -599,12 +969,62 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
             </p>
           )}
 
+          {requestNotice && (
+            <div
+              role="status"
+              className="text-xs sm:text-sm text-[#0E1C21] bg-[#E8F4EF] border border-[#B8DEC9] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Check className="w-4 h-4 text-[#1E7A50] shrink-0" />
+                <span>
+                  Request sent to <strong>{requestNotice.hostName}</strong> for{' '}
+                  <strong>{requestNotice.eventTitle}</strong>. You&apos;ll get a chat message when they accept or decline.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const notice = requestNotice;
+                    setRequestNotice(null);
+                    setSelectedEventId(null);
+                    onStartDirectChat({
+                      uid: notice.hostUid,
+                      displayName: notice.hostName,
+                      uniqueId: notice.hostUniqueId,
+                    });
+                  }}
+                  className="min-h-[32px] px-3 rounded-full bg-[#1E7A50] hover:bg-[#17613F] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  Open Chat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRequestNotice(null)}
+                  aria-label="Dismiss request confirmation"
+                  className="text-[#1E7A50] hover:opacity-70 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {actionError && (
             <p
               role="alert"
-              className="text-sm text-[#B23B1E] bg-[#FDF1EE] border border-[#F3CBC1] rounded-2xl px-4 py-2.5"
+              className="text-sm text-[#B23B1E] bg-[#FDF1EE] border border-[#F3CBC1] rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2"
             >
-              {actionError}
+              <span>{actionError}</span>
+              <button
+                type="button"
+                onClick={() => setActionError('')}
+                aria-label="Dismiss error"
+                className="text-[#B23B1E] hover:opacity-70 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </p>
           )}
 
@@ -657,7 +1077,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                 <p className="text-sm text-[#526068] leading-relaxed">
                   {hasLocationFilter
                     ? 'Try widening your km range, switching city, or host a new event here.'
-                    : 'Post where and when you are playing with a map link so others nearby can join.'}
+                    : 'Host a trip, wedding, celebration, meetup, or game with a map pin so people nearby can request to join.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -687,7 +1107,10 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
               {filteredEvents.map((ev) => {
                 const isHost = ev.hostUid === uid;
-                const isJoined = joinedIds.has(ev.id);
+                const reqStatus = myRequestStatusByEventId[ev.id];
+                const isJoined =
+                  joinedIds.has(ev.id) ||
+                  (reqStatus === 'accepted' && myAcceptedEventIds.has(ev.id));
                 const isFull = ev.participantCount >= ev.maxPlayers;
                 const spotsLeft = Math.max(0, ev.maxPlayers - ev.participantCount);
                 const distanceM = distancesByEventId.get(ev.id);
@@ -765,7 +1188,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                         <div className="text-xs font-mono tabular-nums font-semibold text-[#0E1C21] flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-[#C94626] shrink-0" />
                           <span>
-                            {ev.participantCount} / {ev.maxPlayers} playing
+                            {ev.participantCount} / {ev.maxPlayers} going
                           </span>
                         </div>
                         <div className="text-[11px] text-[#64747C] truncate mt-0.5">
@@ -774,24 +1197,56 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                         </div>
                       </div>
 
-                      {isHost ? (
-                        <span className="text-xs font-bold text-[#C94626] whitespace-nowrap shrink-0">
-                          Hosting
-                        </span>
-                      ) : (
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          disabled={busyEventId === ev.id || (!isJoined && isFull)}
-                          onClick={(e) => void handleToggleJoin(ev, e)}
-                          className={`min-h-[38px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-40 ${
-                            isJoined
-                              ? 'bg-[#F4F6F7] border border-[#E4E8EB] text-[#526068] hover:border-[#F3CBC1] hover:bg-[#FDF1EE] hover:text-[#B23B1E]'
-                              : 'bg-[#C94626] hover:bg-[#B23B1E] text-white'
-                          }`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSharingItem({ item: localEventToShareable(ev) });
+                          }}
+                          aria-label={`Share ${ev.title}`}
+                          title="Share to Status or Chat"
+                          className="h-9 w-9 rounded-full bg-[#F4F6F7] hover:bg-[#E4E8EB] text-[#0E1C21] inline-flex items-center justify-center cursor-pointer transition-colors"
                         >
-                          {isJoined ? 'Joined' : isFull ? 'Full' : 'Join'}
+                          <Share2 className="w-4 h-4" />
                         </button>
-                      )}
+                        {isHost ? (
+                          <span className="text-xs font-bold text-[#C94626] whitespace-nowrap px-1">
+                            Hosting
+                          </span>
+                        ) : isJoined ? (
+                          <span className="min-h-[34px] px-3.5 rounded-full bg-[#E8F4EF] border border-[#B8DEC9] text-[#1E7A50] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+                            <Check className="w-3.5 h-3.5" />
+                            Joined
+                          </span>
+                        ) : reqStatus === 'pending' ? (
+                          <span className="min-h-[34px] px-3.5 rounded-full bg-[#FFF7E6] border border-[#F5D693] text-[#8F5C07] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+                            <Clock className="w-3.5 h-3.5" />
+                            Requested
+                          </span>
+                        ) : reqStatus === 'declined' ? (
+                          <span className="min-h-[34px] px-3.5 rounded-full bg-[#F4F6F7] border border-[#E4E8EB] text-[#64747C] text-xs font-semibold inline-flex items-center whitespace-nowrap">
+                            Declined
+                          </span>
+                        ) : reqStatus === 'accepted' ? (
+                          <span className="min-h-[34px] px-3.5 rounded-full bg-[#F4F6F7] border border-[#E4E8EB] text-[#64747C] text-xs font-semibold inline-flex items-center whitespace-nowrap">
+                            Left
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyEventId === ev.id || isFull}
+                            onClick={(e) => void handleRequestJoin(ev, undefined, e)}
+                            className="min-h-[38px] px-4 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-40"
+                          >
+                            {busyEventId === ev.id
+                              ? 'Sending...'
+                              : isFull
+                                ? 'Full'
+                                : 'Request to Join'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </article>
                 );
@@ -805,6 +1260,13 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
         const selectedMapUrl = getEventMapUrl(selectedEvent);
         const selectedDistanceM = distancesByEventId.get(selectedEvent.id);
         const selectedHasCoords = hasValidCoords(selectedEvent);
+        const selectedReqStatus = myRequestStatusByEventId[selectedEvent.id];
+        const isSelectedAttendee =
+          joinedIds.has(selectedEvent.id) ||
+          attendees.some((a) => a.uid === uid && a.role !== 'host');
+        const isSelectedFull =
+          selectedEvent.participantCount >= selectedEvent.maxPlayers;
+        const pendingRequests = hostRequests.filter((r) => r.status === 'pending');
 
         return (
           <div
@@ -838,14 +1300,27 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                   </h2>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setSelectedEventId(null)}
-                  aria-label="Close event details"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#64747C] hover:text-[#0E1C21] hover:bg-[#F4F6F7] cursor-pointer shrink-0 transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSharingItem({ item: localEventToShareable(selectedEvent) })
+                    }
+                    aria-label="Share event to Status or Chat"
+                    title="Share to Status or Chat"
+                    className="h-10 w-10 flex items-center justify-center rounded-full bg-[#F4F6F7] text-[#0E1C21] hover:bg-[#E4E8EB] cursor-pointer transition-colors"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEventId(null)}
+                    aria-label="Close event details"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#64747C] hover:text-[#0E1C21] hover:bg-[#F4F6F7] cursor-pointer shrink-0 transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               <div className="flex-1 overflow-y-auto p-6 space-y-5">
@@ -915,19 +1390,184 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                   )}
                 </div>
 
+                {selectedEvent.hostUid === uid &&
+                  (hostRequestsLoading || pendingRequests.length > 0) && (
+                    <div className="space-y-2.5 rounded-2xl bg-[#FFF7E6] border border-[#F5D693] p-4">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-[#8F5C07] inline-flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5" />
+                          Pending Join Requests ({pendingRequests.length})
+                        </span>
+                        <span className="text-[11px] text-[#8F5C07]/80">
+                          Accepting or declining messages them in Chat
+                        </span>
+                      </div>
+                      {hostRequestsLoading ? (
+                        <div className="flex items-center gap-2 text-xs text-[#8F5C07]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Loading requests...</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {pendingRequests.map((req) => (
+                            <div
+                              key={req.uid}
+                              className="rounded-xl bg-white border border-[#F5D693]/80 p-3 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-sm font-semibold text-[#0E1C21] truncate">
+                                    {req.displayName}
+                                  </div>
+                                  {req.uniqueId && (
+                                    <div className="text-[10px] font-mono tabular-nums text-[#64747C]">
+                                      ID {req.uniqueId}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={busyRequestUid === req.uid}
+                                    onClick={() =>
+                                      void handleHostRespondRequest(
+                                        selectedEvent,
+                                        req,
+                                        'declined',
+                                      )
+                                    }
+                                    className="min-h-[34px] px-3 rounded-full bg-white border border-[#E4E8EB] hover:bg-[#FDF1EE] hover:border-[#F3CBC1] hover:text-[#B23B1E] text-[#526068] text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                  >
+                                    Decline
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      busyRequestUid === req.uid || isSelectedFull
+                                    }
+                                    onClick={() =>
+                                      void handleHostRespondRequest(
+                                        selectedEvent,
+                                        req,
+                                        'accepted',
+                                      )
+                                    }
+                                    className="min-h-[34px] px-3.5 rounded-full bg-[#1E7A50] hover:bg-[#17613F] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                                  >
+                                    {busyRequestUid === req.uid
+                                      ? 'Saving...'
+                                      : 'Accept'}
+                                  </button>
+                                </div>
+                              </div>
+                              {req.note && (
+                                <p className="text-xs text-[#526068] bg-[#F4F6F7] rounded-lg px-2.5 py-1.5">
+                                  &ldquo;{req.note}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-[#0E1C21]">
-                      Who is playing
+                      Who is going
                     </span>
-                    <span className="font-mono tabular-nums text-[#64747C]">
-                      {selectedEvent.participantCount} / {selectedEvent.maxPlayers}{' '}
-                      spots filled
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono tabular-nums text-[#64747C]">
+                        {selectedEvent.participantCount} / {selectedEvent.maxPlayers}{' '}
+                        spots filled
+                      </span>
+                      {selectedEvent.hostUid === uid &&
+                        selectedEvent.participantCount < selectedEvent.maxPlayers && (
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenAddContactPicker()}
+                            className="min-h-[30px] px-2.5 rounded-full bg-[#FDF1EE] border border-[#F3CBC1] hover:bg-[#F9E1DB] text-[#C94626] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <UserPlus className="w-3 h-3" />
+                            <span>Add Contact</span>
+                          </button>
+                        )}
+                    </div>
                   </div>
 
+                  {showAddContactPicker && selectedEvent.hostUid === uid && (() => {
+                    const attendeeUids = new Set(attendees.map((a) => a.uid));
+                    const available = myContacts.filter(
+                      (c) => !attendeeUids.has(c.contactUid),
+                    );
+                    return (
+                      <div className="rounded-2xl bg-[#FDF1EE]/60 border border-[#F3CBC1] p-3 space-y-2">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#0E1C21]">
+                          <span>Add a RootTalk contact</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAddContactPicker(false)}
+                            className="text-[#64747C] hover:text-[#0E1C21] cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        </div>
+                        {contactsLoading ? (
+                          <div className="text-xs text-[#64747C] flex items-center gap-1.5">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C94626]" />
+                            <span>Loading contacts...</span>
+                          </div>
+                        ) : available.length === 0 ? (
+                          <p className="text-[11px] text-[#64747C]">
+                            All your RootTalk contacts are already in this event (or add a contact in Chats first).
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                            {available.map((c) => (
+                              <div
+                                key={c.contactUid}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#E4E8EB]"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-[#0E1C21] truncate">
+                                    {c.nickname}
+                                  </div>
+                                  {c.uniqueId && (
+                                    <div className="text-[10px] font-mono tabular-nums text-[#64747C]">
+                                      ID {c.uniqueId}
+                                    </div>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    Boolean(addingContactUid) ||
+                                    selectedEvent.participantCount >=
+                                      selectedEvent.maxPlayers
+                                  }
+                                  onClick={() =>
+                                    void handleHostAddContact(selectedEvent, c)
+                                  }
+                                  className="min-h-[28px] px-3 rounded-full bg-[#0B1A1F] hover:bg-[#173038] disabled:opacity-45 text-white text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                                >
+                                  {addingContactUid === c.contactUid ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <UserPlus className="w-3 h-3" />
+                                  )}
+                                  <span>Add</span>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {attendeesLoading ? (
-                    <p className="text-xs text-[#64747C]">Loading players...</p>
+                    <p className="text-xs text-[#64747C]">Loading guests...</p>
                   ) : (
                     <div className="divide-y divide-[#E4E8EB] rounded-2xl bg-[#F4F6F7] border border-[#E4E8EB]">
                       {attendees.map((player) => (
@@ -944,7 +1584,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                               {player.uid === uid ? ' (You)' : ''}
                             </div>
                             <div className="text-[11px] text-[#64747C] font-mono tabular-nums truncate">
-                              {player.role === 'host' ? 'Host' : 'Player'}
+                              {player.role === 'host' ? 'Host' : 'Guest'}
                               {player.uniqueId ? ` · ${player.uniqueId}` : ''}
                             </div>
                           </div>
@@ -973,11 +1613,11 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                 </div>
               </div>
 
-              <div className="px-6 py-4 border-t border-[#E4E8EB] bg-white flex items-center justify-between gap-3 shrink-0">
+              <div className="px-6 py-4 border-t border-[#E4E8EB] bg-white space-y-2.5 shrink-0">
                 {selectedEvent.hostUid === uid ? (
-                  <>
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-xs text-[#64747C]">
-                      You are hosting this game
+                      You are hosting this event
                     </span>
                     <button
                       type="button"
@@ -987,41 +1627,133 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
                     >
                       Cancel Event
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-xs font-mono tabular-nums text-[#64747C]">
-                      {selectedEvent.participantCount >= selectedEvent.maxPlayers
-                        ? 'Event is full'
-                        : `${
-                            selectedEvent.maxPlayers -
-                            selectedEvent.participantCount
-                          } spot(s) left`}
+                  </div>
+                ) : isSelectedAttendee ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-semibold text-[#1E7A50] inline-flex items-center gap-1">
+                      <Check className="w-4 h-4" />
+                      You&apos;re going to this event
                     </span>
                     <button
                       type="button"
-                      disabled={
-                        busyEventId === selectedEvent.id ||
-                        (!joinedIds.has(selectedEvent.id) &&
-                          selectedEvent.participantCount >=
-                            selectedEvent.maxPlayers)
-                      }
-                      onClick={() => void handleToggleJoin(selectedEvent)}
-                      className={`min-h-[44px] px-6 rounded-full text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 transition-colors ${
-                        joinedIds.has(selectedEvent.id)
-                          ? 'bg-[#F4F6F7] border border-[#E4E8EB] text-[#0E1C21] hover:border-[#F3CBC1] hover:bg-[#FDF1EE] hover:text-[#B23B1E]'
-                          : 'bg-[#C94626] hover:bg-[#B23B1E] text-white'
-                      }`}
+                      disabled={busyEventId === selectedEvent.id}
+                      onClick={() => void handleLeaveEvent(selectedEvent)}
+                      className="min-h-[42px] px-5 rounded-full bg-[#F4F6F7] border border-[#E4E8EB] text-[#0E1C21] hover:border-[#F3CBC1] hover:bg-[#FDF1EE] hover:text-[#B23B1E] text-xs font-semibold cursor-pointer transition-colors disabled:opacity-40"
                     >
-                      {joinedIds.has(selectedEvent.id) ? (
-                        <>
-                          <Check className="w-4 h-4 text-[#C94626]" />
-                          Leave Game
-                        </>
-                      ) : (
-                        'Join Game'
-                      )}
+                      Leave Event
                     </button>
+                  </div>
+                ) : selectedReqStatus === 'pending' ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <span className="text-xs font-semibold text-[#8F5C07] inline-flex items-center gap-1.5">
+                      <Clock className="w-4 h-4" />
+                      Waiting for host to accept or decline
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedEventId(null);
+                          onStartDirectChat({
+                            uid: selectedEvent.hostUid,
+                            displayName: selectedEvent.hostName,
+                            uniqueId: selectedEvent.hostUniqueId,
+                          });
+                        }}
+                        className="min-h-[40px] px-4 rounded-full bg-[#F4F6F7] hover:bg-[#E4E8EB] text-[#0E1C21] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-[#C94626]" />
+                        Message Host
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyEventId === selectedEvent.id}
+                        onClick={() => void handleCancelRequest(selectedEvent)}
+                        className="min-h-[40px] px-4 rounded-full border border-[#F3CBC1] bg-[#FDF1EE] text-[#B23B1E] hover:bg-[#F9E1DB] text-xs font-semibold cursor-pointer transition-colors disabled:opacity-40"
+                      >
+                        Cancel Request
+                      </button>
+                    </div>
+                  </div>
+                ) : selectedReqStatus === 'declined' ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-[#64747C]">
+                      Your join request was declined by the host
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedEventId(null);
+                        onStartDirectChat({
+                          uid: selectedEvent.hostUid,
+                          displayName: selectedEvent.hostName,
+                          uniqueId: selectedEvent.hostUniqueId,
+                        });
+                      }}
+                      className="min-h-[40px] px-4 rounded-full bg-[#F4F6F7] hover:bg-[#E4E8EB] text-[#0E1C21] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#C94626]" />
+                      Message Host
+                    </button>
+                  </div>
+                ) : selectedReqStatus === 'accepted' ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-[#64747C]">
+                      You previously left this event
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedEventId(null);
+                        onStartDirectChat({
+                          uid: selectedEvent.hostUid,
+                          displayName: selectedEvent.hostName,
+                          uniqueId: selectedEvent.hostUniqueId,
+                        });
+                      }}
+                      className="min-h-[40px] px-4 rounded-full bg-[#F4F6F7] hover:bg-[#E4E8EB] text-[#0E1C21] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#C94626]" />
+                      Message Host
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {!isSelectedFull && (
+                      <input
+                        type="text"
+                        maxLength={EVENT_REQUEST_NOTE_MAX_LEN}
+                        value={requestNote}
+                        onChange={(e) => setRequestNote(e.target.value)}
+                        placeholder="Optional message to host (e.g. Coming from Adyar, can bring a friend!)"
+                        aria-label="Optional message to event host"
+                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#F4F6F7] border border-transparent focus:bg-white focus:border-[#C94626] focus:outline-none text-xs text-[#0E1C21] placeholder:text-[#64747C]"
+                      />
+                    )}
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-mono tabular-nums text-[#64747C]">
+                        {isSelectedFull
+                          ? 'Event is full'
+                          : `${
+                              selectedEvent.maxPlayers -
+                              selectedEvent.participantCount
+                            } spot(s) left`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busyEventId === selectedEvent.id || isSelectedFull}
+                        onClick={() =>
+                          void handleRequestJoin(selectedEvent, requestNote)
+                        }
+                        className="min-h-[44px] px-6 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-40 transition-colors"
+                      >
+                        {busyEventId === selectedEvent.id
+                          ? 'Sending...'
+                          : isSelectedFull
+                            ? 'Full'
+                            : 'Request to Join'}
+                      </button>
+                    </div>
                   </>
                 )}
               </div>
@@ -1037,7 +1769,7 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
         initialCenter={userLocation}
         myProfile={myProfile}
         onClose={() => setIsCreateOpen(false)}
-        onEventCreated={(eventId, cat, createdCity) => {
+        onEventCreated={(eventId, cat, createdCity, shareItem) => {
           setCategoryFilter(cat);
           if (
             activeCityTrimmed &&
@@ -1046,7 +1778,19 @@ export const EventsWorkspace: React.FC<EventsWorkspaceProps> = ({
             setCityFilter(createdCity);
           }
           setSelectedEventId(eventId);
+          setSharingItem({
+            item: shareItem,
+            heading: 'Event Published — Share It!',
+          });
         }}
+      />
+
+      <ShareContentModal
+        item={sharingItem?.item ?? null}
+        heading={sharingItem?.heading}
+        myProfile={myProfile}
+        onClose={() => setSharingItem(null)}
+        onOpenDirectChat={onStartDirectChat}
       />
     </div>
   );

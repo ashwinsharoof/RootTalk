@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Users,
@@ -48,6 +49,11 @@ import {
   formatConnectPrice,
   getConnectCategoryLabel,
 } from '../utils/connect';
+import {
+  connectCourseToShareable,
+  connectExpertToShareable,
+  type ShareableContent,
+} from '../utils/shareCard';
 import { normalizeCityKey } from '../utils/social';
 import { getInitials } from '../utils/userId';
 import { ConnectBookingModal } from './ConnectBookingModal';
@@ -56,6 +62,7 @@ import { ConnectCoursePlayerModal } from './ConnectCoursePlayerModal';
 import { ConnectExpertModal } from './ConnectExpertModal';
 import { ConnectProofsModal } from './ConnectProofsModal';
 import { ProfilePhotosModal } from './ProfilePhotosModal';
+import { ShareContentModal } from './ShareContentModal';
 import { UserAvatar } from './UserAvatar';
 
 type ConnectTab = 'experts' | 'courses' | 'bookings' | 'studio';
@@ -122,6 +129,10 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
     displayName: string;
   } | null>(null);
   const [proofsExpert, setProofsExpert] = useState<ConnectExpert | null>(null);
+  const [sharingItem, setSharingItem] = useState<{
+    item: ShareableContent;
+    heading?: string;
+  } | null>(null);
 
   const uid = myProfile.uid;
 
@@ -366,6 +377,17 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
                   View &amp; Enroll
                 </>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setSharingItem({ item: connectCourseToShareable(course) })
+              }
+              aria-label={`Share ${course.title}`}
+              title="Share to Status or Chat"
+              className="min-h-[38px] min-w-[38px] rounded-xl bg-[#F4F6F7] hover:bg-[#FDF1EE] text-[#526068] hover:text-[#C94626] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            >
+              <Share2 className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -919,6 +941,17 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
                               </button>
                             </>
                           )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSharingItem({ item: connectExpertToShareable(expert) })
+                            }
+                            aria-label={`Share ${expert.displayName}'s profile`}
+                            title="Share to Status or Chat"
+                            className="min-h-[38px] min-w-[38px] rounded-xl bg-[#F4F6F7] hover:bg-[#FDF1EE] text-[#526068] hover:text-[#C94626] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </article>
                     );
@@ -1101,14 +1134,28 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
                         )}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsExpertModalOpen(true)}
-                      className="min-h-[38px] px-4 rounded-xl bg-[#0B1A1F] hover:bg-[#173038] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      Edit Expert Profile
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSharingItem({
+                            item: connectExpertToShareable(myExpertProfile),
+                          })
+                        }
+                        className="min-h-[38px] px-3.5 rounded-xl bg-[#FDF1EE] hover:bg-[#F9DFD8] text-[#C94626] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        Share
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsExpertModalOpen(true)}
+                        className="min-h-[38px] px-4 rounded-xl bg-[#0B1A1F] hover:bg-[#173038] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Edit Expert Profile
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1191,7 +1238,13 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
         myProfile={myProfile}
         existingExpert={myExpertProfile}
         onClose={() => setIsExpertModalOpen(false)}
-        onSaved={() => setToastMsg('Expert profile saved.')}
+        onSaved={(savedExpert) => {
+          setToastMsg('Expert profile saved.');
+          setSharingItem({
+            item: savedExpert,
+            heading: 'Expert Profile Saved — Share It!',
+          });
+        }}
       />
 
       <ConnectBookingModal
@@ -1208,10 +1261,13 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
         isOpen={isCourseModalOpen}
         myProfile={myProfile}
         onClose={() => setIsCourseModalOpen(false)}
-        onCourseCreated={(courseId) => {
+        onCourseCreated={(_courseId, createdCourse) => {
           setToastMsg('Course published.');
           setActiveTab('courses');
-          setActiveCourseId(courseId);
+          setSharingItem({
+            item: createdCourse,
+            heading: 'Course Published — Share It!',
+          });
         }}
       />
 
@@ -1224,6 +1280,9 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
           setActiveCourseId(null);
           onStartDirectChat(peer);
         }}
+        onShare={(course) =>
+          setSharingItem({ item: connectCourseToShareable(course) })
+        }
       />
 
       <ProfilePhotosModal
@@ -1242,6 +1301,14 @@ export const ConnectWorkspace: React.FC<ConnectWorkspaceProps> = ({
       <ConnectProofsModal
         expert={proofsExpert}
         onClose={() => setProofsExpert(null)}
+      />
+
+      <ShareContentModal
+        item={sharingItem?.item ?? null}
+        heading={sharingItem?.heading}
+        myProfile={myProfile}
+        onClose={() => setSharingItem(null)}
+        onOpenDirectChat={onStartDirectChat}
       />
     </div>
   );

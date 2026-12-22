@@ -25,6 +25,8 @@ import {
   COURSE_MAX_LESSONS,
   COURSE_MAX_PRICE,
   COURSE_TITLE_MAX_LEN,
+  formatConnectPrice,
+  getConnectCategoryLabel,
 } from '../utils/connect';
 import {
   formatBytesCompact,
@@ -32,12 +34,13 @@ import {
   prepareDocumentFile,
   prepareVideoFile,
 } from '../utils/media';
+import type { ShareableContent } from '../utils/shareCard';
 
 interface ConnectCourseModalProps {
   isOpen: boolean;
   myProfile: UserProfile;
   onClose: () => void;
-  onCourseCreated: (courseId: string) => void;
+  onCourseCreated: (courseId: string, createdCourse: ShareableContent) => void;
 }
 
 export const ConnectCourseModal: React.FC<ConnectCourseModalProps> = ({
@@ -121,13 +124,32 @@ export const ConnectCourseModal: React.FC<ConnectCourseModalProps> = ({
         pendingLessons,
         onProgress: (txt) => setProgressText(txt),
       });
+      const pdfCount = pendingLessons.filter((l) => l.mediaType === 'pdf').length;
+      const videoCount = pendingLessons.filter((l) => l.mediaType === 'video').length;
+      const parts: string[] = [];
+      if (pdfCount > 0) parts.push(`${pdfCount} PDF${pdfCount === 1 ? '' : 's'}`);
+      if (videoCount > 0) parts.push(`${videoCount} video${videoCount === 1 ? '' : 's'}`);
+      const createdCourseShare: ShareableContent = {
+        kind: 'course',
+        id,
+        title: title.trim(),
+        creatorName: myProfile.displayName,
+        categoryLabel: getConnectCategoryLabel(
+          category,
+          category === 'other' ? customCategory.trim() || undefined : undefined,
+        ),
+        city: city.trim() || undefined,
+        priceLabel: formatConnectPrice(price, currency),
+        lessonSummary: parts.length > 0 ? parts.join(' · ') : 'New course',
+        description: description.trim() || undefined,
+      };
       setTitle('');
       setDescription('');
       setCity('');
       setPrice(499);
       setPendingLessons([]);
       setLessonTitleDraft('');
-      onCourseCreated(id);
+      onCourseCreated(id, createdCourseShare);
       onClose();
     } catch (err) {
       setErrorMsg(

@@ -1,28 +1,46 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export const UNIQUE_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const UNIQUE_ID_REGEX = /^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+export const FOUR_DIGIT_ID_REGEX = /^[0-9]{4}$/;
+export const LEGACY_UNIQUE_ID_REGEX = /^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 export const DISPLAY_NAME_MAX_LEN = 50;
 export const MESSAGE_MAX_LEN = 2000;
 
 export function generateUniqueUserId(): string {
-  const randomBytes = new Uint32Array(8);
+  const maxUnbiased = Math.floor(0x100000000 / 9000) * 9000;
+  let value = 0;
+
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(randomBytes);
+    const buf = new Uint32Array(1);
+    do {
+      crypto.getRandomValues(buf);
+      value = buf[0];
+    } while (value >= maxUnbiased);
   } else {
-    for (let i = 0; i < 8; i += 1) {
-      randomBytes[i] = Math.floor(Math.random() * 0xffffffff);
-    }
+    value = Math.floor(Math.random() * 9000);
   }
-  const chars = Array.from(
-    randomBytes,
-    (val) => UNIQUE_ID_ALPHABET[val % UNIQUE_ID_ALPHABET.length],
-  ).join('');
-  return `RT-${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+
+  return String(1000 + (value % 9000));
+}
+
+export function isFourDigitUniqueId(id: string): boolean {
+  return FOUR_DIGIT_ID_REGEX.test(id);
+}
+
+export function isLegacyUniqueId(id: string): boolean {
+  return LEGACY_UNIQUE_ID_REGEX.test(id);
 }
 
 export function normalizeUniqueId(input: string): string {
-  const cleaned = input.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const trimmed = input.trim();
+  const hasLetters = /[A-Za-z]/.test(trimmed);
+  if (!hasLetters) {
+    const digitsOnly = trimmed.replace(/\D/g, '');
+    if (digitsOnly.length === 4) {
+      return digitsOnly;
+    }
+  }
+
+  const cleaned = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '');
   let body = cleaned;
   if (body.startsWith('RT') && body.length === 10) {
     body = body.slice(2);
@@ -30,11 +48,11 @@ export function normalizeUniqueId(input: string): string {
   if (body.length === 8) {
     return `RT-${body.slice(0, 4)}-${body.slice(4, 8)}`;
   }
-  return input.trim().toUpperCase();
+  return trimmed.toUpperCase();
 }
 
 export function isValidUniqueId(id: string): boolean {
-  return UNIQUE_ID_REGEX.test(id);
+  return isFourDigitUniqueId(id) || isLegacyUniqueId(id);
 }
 
 export function makeCanonicalChatId(uidA: string, uidB: string): string {

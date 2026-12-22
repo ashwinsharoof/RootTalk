@@ -214,7 +214,7 @@ export const PhoneAuthGate: React.FC<PhoneAuthGateProps> = ({
                     <span className="font-mono tabular-nums text-base sm:text-lg font-semibold tracking-wider text-[#EC6A4A]">
                       {idLoading
                         ? 'Generating...'
-                        : previewId || 'RT-••••-••••'}
+                        : previewId || '••••'}
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -313,7 +313,7 @@ export const PhoneAuthGate: React.FC<PhoneAuthGateProps> = ({
                   <div className="flex items-center gap-2.5">
                     <Fingerprint className="w-4 h-4 text-[#C94626] shrink-0" />
                     <span>
-                      Private unique ID (RT-XXXX-XXXX) assigned automatically
+                      Private 4-digit unique ID assigned automatically
                     </span>
                   </div>
                   <div className="flex items-center gap-2.5">

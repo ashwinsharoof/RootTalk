@@ -32,12 +32,16 @@ import {
   CONNECT_PAYMENT_NOTE_MAX_LEN,
   CONNECT_PROOF_TITLE_MAX_LEN,
   CONNECT_PROOF_URL_MAX_LEN,
+  formatConnectPrice,
+  getConnectCategoryLabel,
+  parseConnectSkills,
 } from '../utils/connect';
 import {
   formatBytesCompact,
   prepareDocumentFile,
   preparePhotoFile,
 } from '../utils/media';
+import type { ShareableContent } from '../utils/shareCard';
 import { isSafeHttpUrl } from '../utils/social';
 
 interface ConnectExpertModalProps {
@@ -45,7 +49,7 @@ interface ConnectExpertModalProps {
   myProfile: UserProfile;
   existingExpert: ConnectExpert | null;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (savedExpert: ShareableContent) => void;
 }
 
 const ALLOWED_PROOF_IMAGE_MIMES = new Set([
@@ -240,7 +244,23 @@ export const ConnectExpertModal: React.FC<ConnectExpertModalProps> = ({
         pendingFileProofs,
         onProgress: setProgressText,
       });
-      onSaved();
+      const parsedSkills = parseConnectSkills(skills);
+      const savedExpertShare: ShareableContent = {
+        kind: 'expert',
+        uid: myProfile.uid,
+        displayName: myProfile.displayName,
+        headline: headline.trim(),
+        categoryLabel: getConnectCategoryLabel(
+          category,
+          category === 'other' ? customCategory.trim() || undefined : undefined,
+        ),
+        city: city.trim(),
+        rateLabel: `${formatConnectPrice(hourlyRate, currency)} / hr`,
+        experienceYears,
+        skills: parsedSkills.slice(0, 6),
+        bio: bio.trim() || undefined,
+      };
+      onSaved(savedExpertShare);
       onClose();
     } catch (err) {
       setErrorMsg(

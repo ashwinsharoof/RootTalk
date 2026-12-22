@@ -15,6 +15,7 @@ import {
   Copy,
   ImagePlus,
   MessageSquare,
+  Mic,
   Phone,
   Search,
   Send,
@@ -28,15 +29,18 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   addSavedContact,
+  deleteChatMessage,
   ensureChatThread,
   markChatAsRead,
   removeSavedContact,
   sendChatMessage,
+  upgradeToFourDigitId,
 } from '../services/chatService';
 import {
   sendDirectLocationMessage,
   type LocationPayload,
 } from '../services/locationService';
+import { respondToEventJoinRequest } from '../services/eventService';
 import {
   sendDirectMediaMessage,
   sendDirectStickerMessage,
@@ -72,13 +76,16 @@ import type {
 import {
   prepareDocumentFile,
   preparePhotoFile,
+  prepareRecordedVideoBlob,
   prepareVideoFile,
+  prepareVoiceBlob,
   STATUS_LIFETIME_HOURS,
   STATUS_MAX_DAILY_COUNT,
 } from '../utils/media';
 import {
   formatRelativeDate,
   formatTimeShort,
+  isLegacyUniqueId,
   makeCanonicalChatId,
   MESSAGE_MAX_LEN,
 } from '../utils/userId';
@@ -86,6 +93,7 @@ import { AddContactModal } from './AddContactModal';
 import { AvailabilityBadge } from './AvailabilityBadge';
 import { ChatAttachmentBar } from './ChatAttachmentBar';
 import { ChatMediaBubble, PhotoLightboxModal } from './ChatMediaBubble';
+import { EventRequestBubble } from './EventRequestBubble';
 import { LocationMapBubble } from './LocationMapBubble';
 import { LocationPickerModal } from './LocationPickerModal';
 import { ProfilePhotosModal } from './ProfilePhotosModal';
@@ -94,11 +102,14 @@ import { StatusComposerModal } from './StatusComposerModal';
 import { StatusSidebarPanel } from './StatusSidebarPanel';
 import { StatusViewerModal, type StatusUserGroup } from './StatusViewerModal';
 import { UserAvatar } from './UserAvatar';
+import { VideoRecorderOverlay } from './VideoRecorderOverlay';
+import { VoiceRecorderBar } from './VoiceRecorderBar';
 
 type ActivePeer = DirectChatPeer;
 
 interface ChatWorkspaceProps {
   myProfile: UserProfile;
+  onProfileUpdated?: (profile: UserProfile) => void;
   contacts: Contact[];
   contactsLoaded: boolean;
   isAddContactOpen: boolean;
@@ -112,6 +123,7 @@ interface ChatWorkspaceProps {
 
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   myProfile,
+  onProfileUpdated,
   contacts,
   contactsLoaded,
   isAddContactOpen,
@@ -142,6 +154,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   } | null>(null);
   const [savingPeerContact, setSavingPeerContact] = useState<boolean>(false);
   const [copiedOwnId, setCopiedOwnId] = useState<boolean>(false);
+  const [upgradingId, setUpgradingId] = useState<boolean>(false);
+  const [upgradeIdError, setUpgradeIdError] = useState<string>('');
+  const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
+  const [isRecordingVideo, setIsRecordingVideo] = useState<boolean>(false);
+  const [videoIsHolding, setVideoIsHolding] = useState<boolean>(false);
+  const [videoReleaseSignal, setVideoReleaseSignal] = useState<number>(0);
+  const videoHoldStartRef = useRef<number>(0);
+  const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(
+    null,
+  );
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
   const [isLocationPickerOpen, setIsLocationPickerOpen] =
     useState<boolean>(false);
   const [rawStatuses, setRawStatuses] = useState<StatusItem[]>([]);
@@ -170,6 +194,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const uid = myProfile.uid;
 
   useEffect(() => {
@@ -571,6 +596,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   };
 
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 56), 176)}px`;
+  }, [draft, activeChatId, isRecordingVideo, isRecordingVoice]);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -621,6 +653,189 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           ? err.message
           : `Failed to send ${kind}.`,
       );
+    } finally {
+      setUploadState(null);
+      setSending(false);
+    }
+  };
+
+  useEffect(() => {
+    setIsRecordingVoice(false);
+    setIsRecordingVideo(false);
+    setVideoIsHolding(false);
+    setSelectedMsgId(null);
+    setConfirmDeleteMsgId(null);
+  }, [activeChatId]);
+
+  const handleDeleteMessage = async (msg: ChatMessage, idx: number) => {
+    if (!activeChatId || deletingMsgId) return;
+    setSendError('');
+    setDeletingMsgId(msg.id);
+    const isLatest = idx === messages.length - 1;
+    const prevMsg = isLatest && idx > 0 ? messages[idx - 1] : null;
+    try {
+      await deleteChatMessage(activeChatId, msg, isLatest, prevMsg);
+      setSelectedMsgId(null);
+      setConfirmDeleteMsgId(null);
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : 'Could not delete message.',
+      );
+    } finally {
+      setDeletingMsgId(null);
+    }
+  };
+
+  const [busyEventReqMsgId, setBusyEventReqMsgId] = useState<string | null>(null);
+  const [eventReqErrors, setEventReqErrors] = useState<Record<string, string>>({});
+
+  const handleRespondEventRequest = async (
+    msg: ChatMessage,
+    decision: 'accepted' | 'declined',
+  ) => {
+    if (
+      !activeChatId ||
+      !activePeer ||
+      !msg.eventId ||
+      !msg.eventRequestUid ||
+      busyEventReqMsgId
+    ) {
+      return;
+    }
+    setBusyEventReqMsgId(msg.id);
+    setEventReqErrors((prev) => ({ ...prev, [msg.id]: '' }));
+    try {
+      await respondToEventJoinRequest(myProfile, {
+        eventId: msg.eventId,
+        eventTitle: msg.eventTitle,
+        requesterUid: msg.eventRequestUid,
+        requesterName: activePeer.displayName,
+        requesterUniqueId: activePeer.uniqueId,
+        chatId: activeChatId,
+        messageId: msg.id,
+        decision,
+      });
+    } catch (err) {
+      const text =
+        err instanceof Error
+          ? err.message
+          : 'Could not update event request.';
+      setEventReqErrors((prev) => ({ ...prev, [msg.id]: text }));
+    } finally {
+      setBusyEventReqMsgId(null);
+    }
+  };
+
+  const handleVideoPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (sending || uploadState || e.button > 0) return;
+    e.preventDefault();
+    setSendError('');
+    setIsRecordingVoice(false);
+    videoHoldStartRef.current = Date.now();
+    setVideoIsHolding(true);
+    setVideoReleaseSignal(0);
+    setIsRecordingVideo(true);
+
+    const handleGlobalUp = () => {
+      window.removeEventListener('pointerup', handleGlobalUp);
+      window.removeEventListener('pointercancel', handleGlobalUp);
+      const heldMs = Date.now() - videoHoldStartRef.current;
+      setVideoIsHolding(false);
+      if (heldMs >= 350) {
+        setVideoReleaseSignal((n) => n + 1);
+      }
+    };
+    window.addEventListener('pointerup', handleGlobalUp);
+    window.addEventListener('pointercancel', handleGlobalUp);
+  };
+
+  const handleSendVideoNote = async (
+    blob: Blob,
+    durationSec: number,
+    meta: {
+      width?: number;
+      height?: number;
+      posterDataUrl?: string;
+      preferredMime?: string;
+    },
+  ) => {
+    if (!activePeer || sending || uploadState) {
+      throw new Error('Wait for the current upload to finish.');
+    }
+    setSendError('');
+    setSending(true);
+    setUploadState({
+      label: 'Preparing video message...',
+      percent: 10,
+    });
+    try {
+      const prepared = await prepareRecordedVideoBlob(blob, durationSec, meta);
+      setUploadState({
+        label: 'Sending video message...',
+        percent: 20,
+      });
+      await sendDirectMediaMessage(
+        myProfile,
+        activePeer,
+        'video',
+        prepared,
+        '',
+        (percent) => {
+          setUploadState({
+            label: 'Sending video message...',
+            percent: Math.max(20, percent),
+          });
+        },
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to send video message.';
+      setSendError(msg);
+      throw new Error(msg);
+    } finally {
+      setUploadState(null);
+      setSending(false);
+    }
+  };
+
+  const handleSendVoice = async (
+    blob: Blob,
+    durationSec: number,
+    mimeType: string,
+  ) => {
+    if (!activePeer || sending || uploadState) {
+      throw new Error('Wait for the current upload to finish.');
+    }
+    setSendError('');
+    setSending(true);
+    setUploadState({
+      label: 'Preparing voice message...',
+      percent: 10,
+    });
+    try {
+      const prepared = await prepareVoiceBlob(blob, durationSec, mimeType);
+      setUploadState({
+        label: 'Sending voice message...',
+        percent: 20,
+      });
+      await sendDirectMediaMessage(
+        myProfile,
+        activePeer,
+        'voice',
+        prepared,
+        '',
+        (percent) => {
+          setUploadState({
+            label: 'Sending voice message...',
+            percent: Math.max(20, percent),
+          });
+        },
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to send voice message.';
+      setSendError(msg);
+      throw new Error(msg);
     } finally {
       setUploadState(null);
       setSending(false);
@@ -689,6 +904,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     await handleCopyOwnId();
   };
 
+  const handleUpgradeToFourDigitId = async () => {
+    if (upgradingId || !isLegacyUniqueId(myProfile.uniqueId)) return;
+    setUpgradeIdError('');
+    setUpgradingId(true);
+    try {
+      const updated = await upgradeToFourDigitId(myProfile);
+      onProfileUpdated?.(updated);
+    } catch (err) {
+      setUpgradeIdError(
+        err instanceof Error
+          ? err.message
+          : 'Could not switch to a 4-digit ID right now.',
+      );
+    } finally {
+      setUpgradingId(false);
+    }
+  };
+
   const handleDeleteContact = async (
     e: React.MouseEvent,
     contactUid: string,
@@ -740,12 +973,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <div className="text-xs font-semibold text-[#0E1C21] truncate">
                 {myProfile.displayName}
               </div>
-              <div className="flex items-center gap-1.5 mt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                 <span className="text-[11px] font-medium text-[#64747C]">ID</span>
                 <span className="font-mono tabular-nums text-xs font-semibold tracking-wider text-[#C94626] truncate">
                   {myProfile.uniqueId}
                 </span>
+                {isLegacyUniqueId(myProfile.uniqueId) && (
+                  <button
+                    type="button"
+                    disabled={upgradingId}
+                    onClick={() => void handleUpgradeToFourDigitId()}
+                    className="text-[10px] font-semibold text-[#C94626] hover:text-[#B23B1E] underline underline-offset-2 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    {upgradingId ? 'Switching...' : 'Get 4-digit ID'}
+                  </button>
+                )}
               </div>
+              {upgradeIdError && (
+                <p role="alert" className="mt-1 text-[11px] text-[#B23B1E] leading-snug">
+                  {upgradeIdError}
+                </p>
+              )}
               <button
                 type="button"
                 onClick={() => setIsAvailabilityOpen(true)}
@@ -1180,7 +1428,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     </p>
                   </div>
                 ) : (
-                  messages.map((msg) => {
+                  messages.map((msg, idx) => {
                     const isMine = msg.senderId === uid;
                     const msgType = msg.messageType ?? 'text';
                     const isSticker = msgType === 'sticker';
@@ -1188,18 +1436,92 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       msgType === 'location' &&
                       typeof msg.locationLat === 'number' &&
                       typeof msg.locationLng === 'number';
+                    const isEventRequest =
+                      msgType === 'event_request' && Boolean(msg.eventId);
                     const isMedia =
                       msgType === 'photo' ||
                       msgType === 'video' ||
-                      msgType === 'document';
-                    const isFramedBubble = isMedia || isLocation;
+                      msgType === 'document' ||
+                      msgType === 'voice';
+                    const isFramedBubble = isMedia || isLocation || isEventRequest;
+                    const isSelected = selectedMsgId === msg.id;
+                    const isConfirmingDelete = confirmDeleteMsgId === msg.id;
+                    const isDeletingThis = deletingMsgId === msg.id;
+
+                    const deleteControls = isMine ? (
+                      <div
+                        className={`flex items-center gap-1 shrink-0 transition-opacity ${
+                          isSelected || isConfirmingDelete || isDeletingThis
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-events-none group-hover:pointer-events-auto focus-within:pointer-events-auto'
+                        }`}
+                      >
+                        {isConfirmingDelete ? (
+                          <div className="flex items-center gap-1 bg-white border border-[#E4E8EB] rounded-full px-1.5 py-0.5 shadow-sm">
+                            <button
+                              type="button"
+                              disabled={isDeletingThis}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteMessage(msg, idx);
+                              }}
+                              className="px-2 py-0.5 rounded-full bg-[#B23B1E] hover:bg-[#972E16] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+                            >
+                              {isDeletingThis ? '...' : 'Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingThis}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteMsgId(null);
+                              }}
+                              className="px-1.5 py-0.5 rounded-full text-[11px] font-medium text-[#526068] hover:text-[#0E1C21] hover:bg-[#F4F6F7] cursor-pointer transition-colors"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteMsgId(msg.id);
+                              setSelectedMsgId(msg.id);
+                            }}
+                            aria-label="Delete message"
+                            title="Delete message"
+                            className="h-7 w-7 rounded-full text-[#64747C] hover:text-[#B23B1E] hover:bg-[#FDF1EE] flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ) : null;
+
                     return (
                       <div
                         key={msg.id}
-                        className={`flex ${
+                        onClick={(e) => {
+                          if (!isMine) return;
+                          const target = e.target as HTMLElement;
+                          if (
+                            target.closest(
+                              'button, a, video, audio, input, [role="slider"]',
+                            )
+                          ) {
+                            return;
+                          }
+                          setConfirmDeleteMsgId(null);
+                          setSelectedMsgId((prev) =>
+                            prev === msg.id ? null : msg.id,
+                          );
+                        }}
+                        className={`group flex items-center gap-1.5 ${
                           isMine ? 'justify-end' : 'justify-start'
                         }`}
                       >
+                        {isMine && deleteControls}
                         {isSticker ? (
                           <div className="flex flex-col items-end">
                             {activeChatId && (
@@ -1231,7 +1553,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 : 'bg-[#F4F6F7] text-[#0E1C21] rounded-bl-md'
                             }`}
                           >
-                            {isLocation ? (
+                            {isEventRequest ? (
+                              <EventRequestBubble
+                                eventTitle={msg.eventTitle}
+                                text={msg.text}
+                                status={msg.eventRequestStatus ?? 'pending'}
+                                isMine={isMine}
+                                busy={busyEventReqMsgId === msg.id}
+                                error={eventReqErrors[msg.id]}
+                                onAccept={() =>
+                                  void handleRespondEventRequest(msg, 'accepted')
+                                }
+                                onDecline={() =>
+                                  void handleRespondEventRequest(msg, 'declined')
+                                }
+                              />
+                            ) : isLocation ? (
                               <LocationMapBubble
                                 lat={msg.locationLat!}
                                 lng={msg.locationLng!}
@@ -1300,37 +1637,102 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     {sendError}
                   </p>
                 )}
-                <div className="flex items-end gap-2">
-                  <div className="flex-1 min-w-0 flex items-end gap-1 rounded-[28px] bg-[#F4F6F7] border border-[#E4E8EB] focus-within:bg-white focus-within:border-[#4B565D] px-1.5 py-1 transition-colors">
-                    <ChatAttachmentBar
-                      disabled={sending || Boolean(uploadState)}
-                      onPickPhoto={(file) => void handleSendMedia('photo', file)}
-                      onPickVideo={(file) => void handleSendMedia('video', file)}
-                      onPickDocument={(file) =>
-                        void handleSendMedia('document', file)
-                      }
-                      onPickSticker={(id) => void handleSendSticker(id)}
-                      onPickLocation={() => setIsLocationPickerOpen(true)}
-                    />
+                {isRecordingVideo ? (
+                  <VideoRecorderOverlay
+                    disabled={sending || Boolean(uploadState)}
+                    isHolding={videoIsHolding}
+                    releaseSignal={videoReleaseSignal}
+                    onCancel={() => {
+                      setIsRecordingVideo(false);
+                      setVideoIsHolding(false);
+                    }}
+                    onSendVideo={handleSendVideoNote}
+                  />
+                ) : isRecordingVoice ? (
+                  <VoiceRecorderBar
+                    disabled={sending || Boolean(uploadState)}
+                    onCancel={() => setIsRecordingVoice(false)}
+                    onSendVoice={handleSendVoice}
+                  />
+                ) : (
+                  <div className="rounded-3xl bg-[#F4F6F7] border border-[#E4E8EB] focus-within:bg-white focus-within:border-[#4B565D] focus-within:shadow-[0_2px_12px_rgba(11,26,31,0.06)] transition-all">
                     <textarea
-                      rows={1}
+                      ref={composerRef}
+                      rows={2}
                       maxLength={MESSAGE_MAX_LEN}
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                       onKeyDown={handleKeyDown}
                       placeholder={`Message ${activePeer.displayName}...`}
-                      className="flex-1 min-w-0 min-h-[40px] max-h-32 py-2 px-2 bg-transparent focus:outline-none text-[15px] text-[#0E1C21] placeholder:text-[#64747C] resize-none"
+                      className="block w-full min-h-[56px] max-h-44 overflow-y-auto px-4 pt-3.5 pb-1.5 bg-transparent focus:outline-none text-[15px] leading-relaxed text-[#0E1C21] placeholder:text-[#64747C] resize-none"
                     />
+                    <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ChatAttachmentBar
+                          disabled={sending || Boolean(uploadState)}
+                          onPickPhoto={(file) => void handleSendMedia('photo', file)}
+                          onPickVideo={(file) => void handleSendMedia('video', file)}
+                          onPickDocument={(file) =>
+                            void handleSendMedia('document', file)
+                          }
+                          onPickSticker={(id) => void handleSendSticker(id)}
+                          onPickEmoji={(emoji) =>
+                            setDraft((prev) => `${prev}${emoji}`.slice(0, MESSAGE_MAX_LEN))
+                          }
+                          onPickLocation={() => setIsLocationPickerOpen(true)}
+                        />
+                        <span className="hidden sm:inline text-[11px] text-[#64747C] select-none truncate">
+                          Enter to send · Shift+Enter for new line
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {draft.length > MESSAGE_MAX_LEN - 250 && (
+                          <span className="text-[11px] font-mono tabular-nums text-[#64747C] pr-1">
+                            {MESSAGE_MAX_LEN - draft.length}
+                          </span>
+                        )}
+                        {draft.trim() ? (
+                          <button
+                            type="submit"
+                            disabled={sending || Boolean(uploadState)}
+                            aria-label="Send message"
+                            className="h-10 px-4 rounded-full bg-[#0B1A1F] hover:bg-[#173038] disabled:opacity-35 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                          >
+                            <Send className="w-4 h-4" />
+                            <span>Send</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={sending || Boolean(uploadState)}
+                              onPointerDown={handleVideoPointerDown}
+                              onContextMenu={(e) => e.preventDefault()}
+                              aria-label="Hold to record video message"
+                              title="Hold to record video & release to send (or tap)"
+                              className="h-10 w-10 rounded-full bg-[#0B1A1F] hover:bg-[#173038] disabled:opacity-35 text-white inline-flex items-center justify-center transition-colors cursor-pointer shadow-sm touch-none select-none"
+                            >
+                              <Video className="w-[18px] h-[18px]" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={sending || Boolean(uploadState)}
+                              onClick={() => {
+                                setSendError('');
+                                setIsRecordingVoice(true);
+                              }}
+                              aria-label="Record voice message"
+                              title="Record voice message"
+                              className="h-10 w-10 rounded-full bg-[#4B565D] hover:bg-[#3B454B] disabled:opacity-35 text-white inline-flex items-center justify-center transition-colors cursor-pointer shadow-sm"
+                            >
+                              <Mic className="w-[18px] h-[18px]" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={!draft.trim() || sending || Boolean(uploadState)}
-                    aria-label="Send message"
-                    className="h-12 w-12 rounded-full bg-[#0B1A1F] hover:bg-[#173038] disabled:opacity-35 text-white inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer shadow-sm"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
-                </div>
+                )}
               </form>
             </div>
           </>

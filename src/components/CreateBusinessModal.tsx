@@ -40,7 +40,9 @@ import {
   BUSINESS_NAME_MAX_LEN,
   BUSINESS_PHONE_MAX_LEN,
   BUSINESS_WEBSITE_MAX_LEN,
+  getBusinessCategoryDisplayLabel,
 } from '../utils/social';
+import type { ShareableLocalPlace } from './ShareBusinessModal';
 
 const MAPS_KEY_PRESENT = Boolean(
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim(),
@@ -75,7 +77,7 @@ interface CreateBusinessModalProps {
   myProfile: UserProfile;
   initialCenter?: { lat: number; lng: number } | null;
   onClose: () => void;
-  onBusinessCreated: (businessId: string) => void;
+  onBusinessCreated: (businessId: string, createdPlace: ShareableLocalPlace) => void;
 }
 
 export const CreateBusinessModal: React.FC<CreateBusinessModalProps> = ({
@@ -289,7 +291,20 @@ export const CreateBusinessModal: React.FC<CreateBusinessModalProps> = ({
           setUploadProgressText(`Uploading media ${Math.min(completed + 1, total)} of ${total}...`);
         },
       );
-      onBusinessCreated(id);
+      onBusinessCreated(id, {
+        id,
+        name: name.trim(),
+        categoryLabel: getBusinessCategoryDisplayLabel(
+          category,
+          category === 'other' ? customCategory.trim() : undefined,
+        ),
+        address: address.trim(),
+        hours: hours.trim() || undefined,
+        phone: contactPhone.trim() || undefined,
+        description: description.trim() || undefined,
+        lat: pinCoords.lat,
+        lng: pinCoords.lng,
+      });
       onClose();
     } catch (err) {
       setError(

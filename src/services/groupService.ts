@@ -8,7 +8,15 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { GroupThread, UserProfile } from '../types/chat';
+import type {
+  GroupMessage,
+  GroupThread,
+  UserProfile,
+} from '../types/chat';
+import {
+  deleteMediaWithChunks,
+  formatMessagePreviewText,
+} from './mediaService';
 import {
   GROUP_DESC_MAX_LEN,
   GROUP_MAX_MEMBERS,
@@ -205,3 +213,51 @@ export async function sendGroupMessage(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function deleteGroupMessage(
+  groupId: string,
+  message: GroupMessage,
+  isLatest: boolean,
+  previousMessage?: GroupMessage | null,
+): Promise<void> {
+  const path = `groups/${groupId}/messages/${message.id}`;
+  try {
+    if (message.mediaId) {
+      await deleteMediaWithChunks(
+        'groups',
+        groupId,
+        message.mediaId,
+        message.mediaChunkCount,
+      );
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'groups', groupId, 'messages', message.id));
+
+    if (isLatest) {
+      const updates: Record<string, unknown> = previousMessage
+        ? {
+            lastMessageText: formatMessagePreviewText(previousMessage),
+            lastMessageSenderId: previousMessage.senderId,
+            lastMessageSenderName: previousMessage.senderName.slice(
+              0,
+              DISPLAY_NAME_MAX_LEN,
+            ),
+          }
+        : {
+            lastMessageText: '',
+            lastMessageSenderId: '',
+            lastMessageSenderName: '',
+          };
+      if (previousMessage?.createdAt) {
+        updates.lastMessageAt = previousMessage.createdAt;
+      }
+      batch.update(doc(db, 'groups', groupId), updates);
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

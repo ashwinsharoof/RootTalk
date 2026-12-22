@@ -43,6 +43,7 @@ import { GroupsWorkspace } from './GroupsWorkspace';
 
 interface AppShellWorkspaceProps {
   myProfile: UserProfile;
+  onProfileUpdated?: (profile: UserProfile) => void;
   onOpenAndroidCode: () => void;
 }
 
@@ -60,6 +61,7 @@ const NAV_ITEMS: {
 
 export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
   myProfile,
+  onProfileUpdated,
   onOpenAndroidCode,
 }) => {
   const [section, setSection] = useState<AppSection>('chats');
@@ -321,23 +323,26 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
             );
           })}
 
-          <div className="mt-auto pt-2">
-            <button
-              type="button"
-              onClick={handleQuickCreate}
-              aria-label={quickCreateLabel}
-              title={quickCreateLabel}
-              className="w-12 h-12 rounded-full bg-white text-[#0B1A1F] hover:bg-[#EC6A4A] hover:text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
-            >
-              <Plus className="w-5 h-5" />
-            </button>
-          </div>
+          {section !== 'communities' && (
+            <div className="mt-auto pt-2">
+              <button
+                type="button"
+                onClick={handleQuickCreate}
+                aria-label={quickCreateLabel}
+                title={quickCreateLabel}
+                className="w-12 h-12 rounded-full bg-white text-[#0B1A1F] hover:bg-[#EC6A4A] hover:text-white flex items-center justify-center shadow-md transition-colors cursor-pointer"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </div>
+          )}
         </nav>
 
         <main className="flex-1 flex min-h-0 min-w-0 bg-white">
           {section === 'chats' && (
             <ChatWorkspace
               myProfile={myProfile}
+              onProfileUpdated={onProfileUpdated}
               contacts={contacts}
               contactsLoaded={contactsLoaded}
               isAddContactOpen={isAddContactOpen}
@@ -382,16 +387,18 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
         </main>
       </div>
 
-      {!mobileDetailOpen && section !== 'connect' && (
-        <button
-          type="button"
-          onClick={handleQuickCreate}
-          aria-label={quickCreateLabel}
-          className="lg:hidden fixed bottom-[76px] right-4 z-30 w-12 h-12 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white flex items-center justify-center shadow-[0_8px_20px_rgba(201,70,38,0.45)] ring-2 ring-[#F4F6F7] active:scale-95 transition-transform cursor-pointer"
-        >
-          <Plus className="w-6 h-6" />
-        </button>
-      )}
+      {!mobileDetailOpen &&
+        section !== 'connect' &&
+        section !== 'communities' && (
+          <button
+            type="button"
+            onClick={handleQuickCreate}
+            aria-label={quickCreateLabel}
+            className="lg:hidden fixed bottom-[76px] right-4 z-30 w-12 h-12 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white flex items-center justify-center shadow-[0_8px_20px_rgba(201,70,38,0.45)] ring-2 ring-[#F4F6F7] active:scale-95 transition-transform cursor-pointer"
+          >
+            <Plus className="w-6 h-6" />
+          </button>
+        )}
 
       {!mobileDetailOpen && (
         <nav

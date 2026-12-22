@@ -14,10 +14,10 @@
         },
         "uniqueId": {
           "type": "string",
-          "description": "Unique shareable RootTalk user ID (format: RT-XXXX-XXXX).",
-          "minLength": 12,
+          "description": "Unique shareable RootTalk user ID (4-digit numeric or legacy RT-XXXX-XXXX).",
+          "minLength": 4,
           "maxLength": 12,
-          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+          "pattern": "^(?:[0-9]{4}|RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})$"
         },
         "displayName": {
           "type": "string",
@@ -47,7 +47,7 @@
     },
     "UserIdDirectoryEntry": {
       "title": "UserIdDirectoryEntry",
-      "description": "Exact-match unique ID lookup directory keyed by RT-XXXX-XXXX (no list queries permitted).",
+      "description": "Exact-match unique ID lookup directory keyed by 4-digit ID or legacy RT-XXXX-XXXX (no list queries permitted).",
       "type": "object",
       "properties": {
         "uid": {
@@ -60,9 +60,9 @@
         "uniqueId": {
           "type": "string",
           "description": "Unique RootTalk user ID matching the document key.",
-          "minLength": 12,
+          "minLength": 4,
           "maxLength": 12,
-          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+          "pattern": "^(?:[0-9]{4}|RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})$"
         },
         "displayName": {
           "type": "string",
@@ -125,10 +125,10 @@
         },
         "uniqueId": {
           "type": "string",
-          "description": "Contact unique RootTalk ID (RT-XXXX-XXXX).",
-          "minLength": 12,
+          "description": "Contact unique RootTalk ID (4-digit numeric or legacy RT-XXXX-XXXX).",
+          "minLength": 4,
           "maxLength": 12,
-          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+          "pattern": "^(?:[0-9]{4}|RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})$"
         },
         "phoneNumber": {
           "type": "string",
@@ -252,7 +252,7 @@
         },
         "messageType": {
           "type": "string",
-          "enum": ["text", "photo", "video", "document", "sticker", "location"],
+          "enum": ["text", "photo", "video", "document", "voice", "sticker", "location"],
           "description": "Optional message kind (defaults to text)."
         },
         "stickerId": {
@@ -279,6 +279,12 @@
             "video/mp4",
             "video/webm",
             "video/quicktime",
+            "audio/webm",
+            "audio/ogg",
+            "audio/mp4",
+            "audio/mpeg",
+            "audio/aac",
+            "audio/wav",
             "application/pdf",
             "text/plain",
             "text/csv",
@@ -293,7 +299,7 @@
             "application/vnd.ms-powerpoint",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation"
           ],
-          "description": "MIME type of the attached photo, video, or document."
+          "description": "MIME type of the attached photo, video, voice note, or document."
         },
         "mediaFileName": {
           "type": "string",
@@ -315,7 +321,7 @@
         },
         "mediaDurationSec": {
           "type": "number",
-          "description": "Video duration in seconds."
+          "description": "Video or voice message duration in seconds."
         },
         "mediaChunkCount": {
           "type": "integer",
@@ -447,10 +453,10 @@
         },
         "uniqueId": {
           "type": "string",
-          "description": "Optional unique RootTalk ID (RT-XXXX-XXXX).",
-          "minLength": 12,
+          "description": "Optional unique RootTalk ID (4-digit numeric or legacy RT-XXXX-XXXX).",
+          "minLength": 4,
           "maxLength": 12,
-          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+          "pattern": "^(?:[0-9]{4}|RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})$"
         },
         "role": {
           "type": "string",
@@ -491,7 +497,7 @@
         },
         "messageType": {
           "type": "string",
-          "enum": ["text", "photo", "video", "document", "sticker", "location"],
+          "enum": ["text", "photo", "video", "document", "voice", "sticker", "location"],
           "description": "Optional message kind (defaults to text)."
         },
         "stickerId": {
@@ -518,6 +524,12 @@
             "video/mp4",
             "video/webm",
             "video/quicktime",
+            "audio/webm",
+            "audio/ogg",
+            "audio/mp4",
+            "audio/mpeg",
+            "audio/aac",
+            "audio/wav",
             "application/pdf",
             "text/plain",
             "text/csv",
@@ -532,7 +544,7 @@
             "application/vnd.ms-powerpoint",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation"
           ],
-          "description": "MIME type of the attached photo, video, or document."
+          "description": "MIME type of the attached photo, video, voice note, or document."
         },
         "mediaFileName": {
           "type": "string",
@@ -554,7 +566,7 @@
         },
         "mediaDurationSec": {
           "type": "number",
-          "description": "Video duration in seconds."
+          "description": "Video or voice message duration in seconds."
         },
         "mediaChunkCount": {
           "type": "integer",
@@ -766,10 +778,10 @@
         },
         "uniqueId": {
           "type": "string",
-          "description": "Optional unique RootTalk ID (RT-XXXX-XXXX).",
-          "minLength": 12,
+          "description": "Optional unique RootTalk ID (4-digit numeric or legacy RT-XXXX-XXXX).",
+          "minLength": 4,
           "maxLength": 12,
-          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+          "pattern": "^(?:[0-9]{4}|RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})$"
         },
         "role": {
           "type": "string",
@@ -950,9 +962,9 @@
         "hostUniqueId": {
           "type": "string",
           "description": "Optional unique RootTalk ID of the host.",
-          "minLength": 12,
+          "minLength": 4,
           "maxLength": 12,
-          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+          "pattern": "^(?:[0-9]{4}|RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})$"
         },
         "status": {
           "type": "string",
@@ -1007,9 +1019,9 @@
         "uniqueId": {
           "type": "string",
           "description": "Optional unique RootTalk ID of the attendee.",
-          "minLength": 12,
+          "minLength": 4,
           "maxLength": 12,
-          "pattern": "^RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"
+          "pattern": "^(?:[0-9]{4}|RT-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})$"
         },
         "role": {
           "type": "string",
@@ -1042,7 +1054,7 @@
         "chatId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "callerName": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "callerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "callerUniqueId": { "type": "string", "minLength": 4, "maxLength": 12 },
         "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "calleeName": { "type": "string", "minLength": 1, "maxLength": 50 },
         "callType": { "type": "string", "enum": ["audio", "video"] },
@@ -1086,7 +1098,7 @@
         "chatId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "callerName": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "callerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "callerUniqueId": { "type": "string", "minLength": 4, "maxLength": 12 },
         "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "callType": { "type": "string", "enum": ["audio", "video"] },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -1116,7 +1128,7 @@
         "lng": { "type": "number", "description": "Business longitude (-180 to 180)." },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "ownerName": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "ownerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "ownerUniqueId": { "type": "string", "minLength": 4, "maxLength": 12 },
         "channelId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Linked communities broadcast channel ID." },
         "ratingSum": { "type": "integer", "description": "Cumulative star rating sum for atomic average calculation." },
         "reviewCount": { "type": "integer", "description": "Total number of on-site verified reviews." },
@@ -1146,7 +1158,7 @@
       "properties": {
         "reviewerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "reviewerName": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "reviewerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "reviewerUniqueId": { "type": "string", "minLength": 4, "maxLength": 12 },
         "rating": { "type": "integer", "description": "Star rating from 1 to 5." },
         "comment": { "type": "string", "minLength": 1, "maxLength": 600 },
         "reviewerLat": { "type": "number", "description": "Verified GPS latitude at review time." },
@@ -1174,7 +1186,7 @@
       "properties": {
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "ownerName": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "ownerUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "ownerUniqueId": { "type": "string", "minLength": 4, "maxLength": 12 },
         "mediaType": { "type": "string", "enum": ["photo", "video"] },
         "mimeType": { "type": "string", "minLength": 3, "maxLength": 64 },
         "fileName": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -1251,7 +1263,7 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "uniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "uniqueId": { "type": "string", "minLength": 4, "maxLength": 12 },
         "headline": { "type": "string", "minLength": 1, "maxLength": 100 },
         "bio": { "type": "string", "maxLength": 500 },
         "category": { "type": "string" },
@@ -1280,7 +1292,7 @@
       "properties": {
         "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "creatorName": { "type": "string", "minLength": 1, "maxLength": 50 },
-        "creatorUniqueId": { "type": "string", "minLength": 12, "maxLength": 12 },
+        "creatorUniqueId": { "type": "string", "minLength": 4, "maxLength": 12 },
         "title": { "type": "string", "minLength": 1, "maxLength": 90 },
         "description": { "type": "string", "maxLength": 600 },
         "category": { "type": "string" },

@@ -50,7 +50,7 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
 
     const normalized = normalizeUniqueId(uniqueIdInput);
     if (!isValidUniqueId(normalized)) {
-      setErrorMsg('Enter a valid RootTalk ID (format: RT-XXXX-XXXX).');
+      setErrorMsg('Enter a valid 4-digit RootTalk ID (e.g. 4821).');
       return;
     }
     if (normalized === ownerUniqueId) {
@@ -63,7 +63,7 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
       const entry = await lookupUserByUniqueId(normalized);
       if (!entry) {
         setErrorMsg(
-          'No RootTalk account found for that ID. Double-check the letters and numbers.',
+          'No RootTalk account found for that ID. Double-check the digits (or legacy RT- code).',
         );
         return;
       }
@@ -132,7 +132,7 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
               maxLength={16}
               value={uniqueIdInput}
               onChange={(e) => setUniqueIdInput(e.target.value.toUpperCase())}
-              placeholder="RT-XXXX-XXXX"
+              placeholder="e.g. 4821"
               autoFocus
               className="w-full min-h-[46px] px-4 rounded-2xl bg-[#F4F6F7] border border-transparent focus:bg-white focus:border-[#C94626] focus:outline-none font-mono tabular-nums tracking-wider text-[15px] text-[#0E1C21] placeholder:text-[#64747C] transition-colors"
             />

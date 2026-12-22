@@ -177,18 +177,13 @@ class ChatRepository(
     // Uses the exact same Firestore database ID as the web app
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance("${databaseId}")
 ) {
-    private val idAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val random = SecureRandom()
 
     fun canonicalChatId(uidA: String, uidB: String): String =
         if (uidA < uidB) "\${uidA}_\${uidB}" else "\${uidB}_\${uidA}"
 
-    fun generateUniqueId(): String {
-        val chars = buildString(8) {
-            repeat(8) { append(idAlphabet[random.nextInt(idAlphabet.length)]) }
-        }
-        return "RT-\${chars.substring(0, 4)}-\${chars.substring(4, 8)}"
-    }
+    fun generateUniqueId(): String =
+        (1000 + random.nextInt(9000)).toString()
 
     suspend fun createProfileWithUniqueId(uid: String, displayName: String): String {
         val cleanName = displayName.trim().take(50)

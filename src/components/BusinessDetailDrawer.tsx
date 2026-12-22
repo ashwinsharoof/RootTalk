@@ -20,6 +20,7 @@ import {
   MessageSquare,
   Phone,
   Radio,
+  Share2,
   ShieldCheck,
   Star,
   Trash2,
@@ -153,6 +154,7 @@ interface BusinessDetailDrawerProps {
   subscribeBusy?: boolean;
   onToggleSubscribe?: (business: LocalBusiness) => Promise<void> | void;
   onOpenChannel?: (channelId: string) => void;
+  onShare?: (business: LocalBusiness) => void;
 }
 
 type CheckInState =
@@ -182,6 +184,7 @@ export const BusinessDetailDrawer: React.FC<BusinessDetailDrawerProps> = ({
   subscribeBusy = false,
   onToggleSubscribe,
   onOpenChannel,
+  onShare,
 }) => {
   const [reviews, setReviews] = useState<BusinessReview[]>([]);
   const [reviewsLoaded, setReviewsLoaded] = useState<boolean>(false);
@@ -227,7 +230,7 @@ export const BusinessDetailDrawer: React.FC<BusinessDetailDrawerProps> = ({
   }, [business, onClose]);
 
   const handleVerifyLocation = useCallback(async () => {
-    if (!business) return;
+    if (!business || business.ownerUid === myProfile.uid) return;
     setCheckIn({ status: 'checking' });
     setSubmitError('');
     try {
@@ -262,7 +265,7 @@ export const BusinessDetailDrawer: React.FC<BusinessDetailDrawerProps> = ({
             : 'Could not verify your GPS location.',
       });
     }
-  }, [business]);
+  }, [business, myProfile.uid]);
 
   if (!business) return null;
 
@@ -276,7 +279,7 @@ export const BusinessDetailDrawer: React.FC<BusinessDetailDrawerProps> = ({
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (checkIn.status !== 'verified' || submitting) return;
+    if (isOwner || checkIn.status !== 'verified' || submitting) return;
     setSubmitting(true);
     setSubmitError('');
     try {
@@ -352,14 +355,27 @@ export const BusinessDetailDrawer: React.FC<BusinessDetailDrawerProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close business details"
-            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onShare && (
+              <button
+                type="button"
+                onClick={() => onShare(business)}
+                aria-label="Share business to Status or Chat"
+                title="Share to Status or Chat"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close business details"
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -624,7 +640,20 @@ export const BusinessDetailDrawer: React.FC<BusinessDetailDrawerProps> = ({
               </span>
             </div>
 
-            {!myReview ? (
+            {myReview ? (
+              <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>You posted a verified on-site review for this place.</span>
+              </div>
+            ) : isOwner ? (
+              <div className="rounded-2xl bg-[#F4F6F7] border border-[#E4E8EB] px-3.5 py-3 text-xs text-[#526068] flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-[#526068] mt-0.5 shrink-0" />
+                <span>
+                  You listed this business — only other visitors who are
+                  physically on-site can leave reviews.
+                </span>
+              </div>
+            ) : (
               <div className="rounded-2xl bg-[#F4F6F7] border border-[#E4E8EB] p-4 space-y-3">
                 {checkIn.status === 'idle' && (
                   <>
@@ -789,11 +818,6 @@ export const BusinessDetailDrawer: React.FC<BusinessDetailDrawerProps> = ({
                     </button>
                   </form>
                 )}
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>You posted a verified on-site review for this place.</span>
               </div>
             )}
 

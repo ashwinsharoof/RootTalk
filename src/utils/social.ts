@@ -20,6 +20,7 @@ export const EVENT_NOTE_MAX_LEN = 400;
 export const EVENT_LOCATION_MAX_LEN = 120;
 export const EVENT_CITY_MAX_LEN = 60;
 export const EVENT_MAP_URL_MAX_LEN = 400;
+export const EVENT_REQUEST_NOTE_MAX_LEN = 240;
 export const EVENT_RANGE_OPTIONS_KM = [1, 2, 5, 10, 25, 50] as const;
 export const EVENT_MIN_PLAYERS = 2;
 export const EVENT_MAX_PLAYERS = 100;
@@ -64,6 +65,11 @@ export const COMMUNITY_CATEGORIES: { value: CommunityCategory; label: string }[]
 ];
 
 export const EVENT_CATEGORIES: { value: EventCategory; label: string }[] = [
+  { value: 'trip', label: 'Trip & Travel' },
+  { value: 'wedding', label: 'Marriage / Wedding' },
+  { value: 'celebration', label: 'Party & Celebration' },
+  { value: 'meetup', label: 'Meetup' },
+  { value: 'workshop', label: 'Workshop' },
   { value: 'badminton', label: 'Badminton' },
   { value: 'cricket', label: 'Cricket' },
   { value: 'football', label: 'Football' },
@@ -96,7 +102,7 @@ export function getCommunityCategoryLabel(cat: CommunityCategory): string {
 }
 
 export function getEventCategoryLabel(cat: EventCategory): string {
-  return EVENT_CATEGORIES.find((c) => c.value === cat)?.label ?? 'Activity';
+  return EVENT_CATEGORIES.find((c) => c.value === cat)?.label ?? 'Event';
 }
 
 export function getBusinessCategoryLabel(cat: BusinessCategory): string {

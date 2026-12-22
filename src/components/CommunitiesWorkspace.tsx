@@ -141,7 +141,7 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
   const [communities, setCommunities] = useState<Community[]>([]);
   const [communitiesLoaded, setCommunitiesLoaded] = useState<boolean>(false);
   const [joinedIds, setJoinedIds] = useState<Set<string>>(() => new Set());
-  const [viewFilter, setViewFilter] = useState<'discover' | 'joined'>('joined');
+  const [viewFilter, setViewFilter] = useState<'joined' | 'mine'>('joined');
   const [categoryFilter, setCategoryFilter] = useState<CommunityCategory | 'all'>('all');
   const [keywordQuery, setKeywordQuery] = useState<string>('');
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -305,6 +305,19 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [posts.length, activeId]);
 
+  const { subscribedCount, myChannelsCount } = useMemo(() => {
+    let subscribed = 0;
+    let mine = 0;
+    for (const comm of communities) {
+      if (comm.creatorUid === uid) {
+        mine += 1;
+      } else if (joinedIds.has(comm.id)) {
+        subscribed += 1;
+      }
+    }
+    return { subscribedCount: subscribed, myChannelsCount: mine };
+  }, [communities, joinedIds, uid]);
+
   const filteredCommunities = useMemo(() => {
     const terms = keywordQuery
       .toLowerCase()
@@ -312,7 +325,12 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
       .filter(Boolean);
 
     return communities.filter((comm) => {
-      if (viewFilter === 'joined' && !joinedIds.has(comm.id)) return false;
+      if (viewFilter === 'joined' && (comm.creatorUid === uid || !joinedIds.has(comm.id))) {
+        return false;
+      }
+      if (viewFilter === 'mine' && comm.creatorUid !== uid) {
+        return false;
+      }
       if (categoryFilter !== 'all' && comm.category !== categoryFilter) {
         return false;
       }
@@ -332,7 +350,7 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
 
       return terms.every((t) => haystack.includes(t));
     });
-  }, [communities, viewFilter, joinedIds, categoryFilter, keywordQuery]);
+  }, [communities, viewFilter, joinedIds, uid, categoryFilter, keywordQuery]);
 
   const handleToggleMembership = async (
     comm: Community,
@@ -433,9 +451,10 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
   };
 
   const handleOpenChannel = (channelId: string) => {
+    const target = communities.find((c) => c.id === channelId);
     setActiveId(channelId);
     setLocalMode('channels');
-    setViewFilter('discover');
+    setViewFilter(target?.creatorUid === uid ? 'mine' : 'joined');
     setActionError('');
   };
 
@@ -524,7 +543,7 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
               type="text"
               value={keywordQuery}
               onChange={(e) => setKeywordQuery(e.target.value)}
-              placeholder="Search subscribed or business channels"
+              placeholder="Search subscribed or my channels"
               className="w-full min-h-[42px] pl-10 pr-4 rounded-full bg-[#F4F6F7] border border-transparent focus:bg-white focus:border-[#C94626] focus:outline-none text-sm text-[#0E1C21] placeholder:text-[#64747C] transition-colors"
             />
           </div>
@@ -539,18 +558,18 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                   : 'text-[#64747C] hover:text-[#0E1C21]'
               }`}
             >
-              Subscribed ({joinedIds.size})
+              Subscribed ({subscribedCount})
             </button>
             <button
               type="button"
-              onClick={() => setViewFilter('discover')}
+              onClick={() => setViewFilter('mine')}
               className={`min-h-[36px] rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                viewFilter === 'discover'
+                viewFilter === 'mine'
                   ? 'bg-white text-[#0E1C21] shadow-sm'
                   : 'text-[#64747C] hover:text-[#0E1C21]'
               }`}
             >
-              All ({communities.length})
+              My Channels ({myChannelsCount})
             </button>
           </div>
 
@@ -595,7 +614,7 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                   ? `No channels matched "${keywordQuery}".`
                   : viewFilter === 'joined'
                     ? 'No subscribed channels yet. Subscribe to a business in Places to see its updates, photos, and offers here.'
-                    : 'No business channels yet. Channels are created automatically whenever a business is added in Places.'}
+                    : "You don't have any channels yet. Add a business in Places to automatically create your channel."}
               </p>
               <button
                 type="button"
@@ -1012,7 +1031,7 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                   )}
 
                   <div className="flex items-end gap-2">
-                    <div className="flex-1 min-w-0 flex items-end rounded-[28px] bg-[#F4F6F7] border border-[#E4E8EB] focus-within:bg-white focus-within:border-[#C94626] px-3 py-1 transition-colors">
+                    <div className="flex-1 min-w-0 flex items-end rounded-[24px] bg-[#F4F6F7] border border-[#E4E8EB] focus-within:bg-white focus-within:border-[#C94626] px-3.5 py-0.5 transition-colors">
                       <textarea
                         rows={1}
                         maxLength={MESSAGE_MAX_LEN}
@@ -1026,10 +1045,10 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                         }}
                         placeholder={
                           postMode === 'offer'
-                            ? 'Add offer details (optional)...'
-                            : 'Share an update or message to subscribers...'
+                            ? 'Add offer details...'
+                            : 'Share an update...'
                         }
-                        className="flex-1 min-w-0 min-h-[40px] max-h-32 py-2 px-1 bg-transparent focus:outline-none text-[15px] text-[#0E1C21] placeholder:text-[#64747C] resize-none"
+                        className="flex-1 min-w-0 min-h-[38px] max-h-28 py-2 px-0.5 bg-transparent focus:outline-none text-sm leading-snug text-[#0E1C21] placeholder:text-[#64747C] resize-none overflow-y-auto"
                       />
                     </div>
                     <button
@@ -1038,7 +1057,7 @@ export const CommunitiesWorkspace: React.FC<CommunitiesWorkspaceProps> = ({
                       aria-label={
                         postMode === 'offer' ? 'Publish offer' : 'Publish update'
                       }
-                      className="h-12 w-12 rounded-full bg-[#0B1A1F] hover:bg-[#173038] disabled:opacity-35 text-white inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors shadow-sm"
+                      className="h-10 w-10 rounded-full bg-[#0B1A1F] hover:bg-[#173038] disabled:opacity-35 text-white inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors shadow-sm"
                     >
                       {posting ? (
                         <Loader2 className="w-4 h-4 animate-spin" />

@@ -105,6 +105,7 @@ function AppShell() {
       {firebaseUser && myProfile ? (
         <AppShellWorkspace
           myProfile={myProfile}
+          onProfileUpdated={setMyProfile}
           onOpenAndroidCode={() => setIsAndroidCodeOpen(true)}
         />
       ) : (
