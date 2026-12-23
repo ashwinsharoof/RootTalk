@@ -18,6 +18,14 @@ export interface UserIdDirectoryEntry {
   updatedAt?: Timestamp;
 }
 
+export interface PhoneDirectoryEntry {
+  uid: string;
+  phoneNumber: string;
+  uniqueId?: string;
+  displayName: string;
+  updatedAt?: Timestamp;
+}
+
 export interface Contact {
   contactUid: string;
   uniqueId?: string;

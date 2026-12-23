@@ -34,15 +34,19 @@ import type {
   UserProfile,
 } from '../types/chat';
 import { makeCanonicalChatId } from '../utils/userId';
+import { getPhonePromptDismissed } from '../utils/phone';
 import { CallOverlayModal, IncomingCallBanner } from './CallOverlayModal';
 import { ChatWorkspace } from './ChatWorkspace';
 import { CommunitiesWorkspace } from './CommunitiesWorkspace';
 import { ConnectWorkspace } from './ConnectWorkspace';
 import { EventsWorkspace } from './EventsWorkspace';
 import { GroupsWorkspace } from './GroupsWorkspace';
+import { LinkPhoneModal } from './LinkPhoneModal';
 
 interface AppShellWorkspaceProps {
   myProfile: UserProfile;
+  justRegistered?: boolean;
+  onConsumeJustRegistered?: () => void;
   onProfileUpdated?: (profile: UserProfile) => void;
   onOpenAndroidCode: () => void;
 }
@@ -61,6 +65,8 @@ const NAV_ITEMS: {
 
 export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
   myProfile,
+  justRegistered = false,
+  onConsumeJustRegistered,
   onProfileUpdated,
   onOpenAndroidCode,
 }) => {
@@ -69,6 +75,8 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
   const [contactsLoaded, setContactsLoaded] = useState<boolean>(false);
   const [totalUnreadCount, setTotalUnreadCount] = useState<number>(0);
   const [isAddContactOpen, setIsAddContactOpen] = useState<boolean>(false);
+  const [isLinkPhoneOpen, setIsLinkPhoneOpen] = useState<boolean>(false);
+  const [isPostRegPrompt, setIsPostRegPrompt] = useState<boolean>(false);
   const [groupCreateSignal, setGroupCreateSignal] = useState<number>(0);
   const [connectCreateSignal, setConnectCreateSignal] = useState<number>(0);
   const [communityCreateSignal, setCommunityCreateSignal] = useState<number>(0);
@@ -81,6 +89,23 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
   const [activeCall, setActiveCall] = useState<ActiveCallContext | null>(null);
 
   const uid = myProfile.uid;
+
+  useEffect(() => {
+    if (myProfile.phoneNumber) return;
+    if (justRegistered) {
+      setIsPostRegPrompt(true);
+      setIsLinkPhoneOpen(true);
+      onConsumeJustRegistered?.();
+    } else if (!getPhonePromptDismissed(uid)) {
+      setIsPostRegPrompt(true);
+      setIsLinkPhoneOpen(true);
+    }
+  }, [uid, myProfile.phoneNumber, justRegistered, onConsumeJustRegistered]);
+
+  const handleOpenLinkPhone = useCallback(() => {
+    setIsPostRegPrompt(false);
+    setIsLinkPhoneOpen(true);
+  }, []);
 
   useEffect(() => {
     const q = query(
@@ -352,6 +377,7 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
               onTotalUnreadChange={setTotalUnreadCount}
               onMobileThreadOpenChange={setMobileDetailOpen}
               onStartCall={handleStartCall}
+              onOpenLinkPhone={handleOpenLinkPhone}
             />
           )}
           {section === 'groups' && (
@@ -424,6 +450,23 @@ export const AppShellWorkspace: React.FC<AppShellWorkspaceProps> = ({
           onClose={() => setActiveCall(null)}
         />
       )}
+
+      <LinkPhoneModal
+        isOpen={isLinkPhoneOpen}
+        profile={myProfile}
+        isPostRegistration={isPostRegPrompt}
+        onClose={() => {
+          setIsLinkPhoneOpen(false);
+          setIsPostRegPrompt(false);
+        }}
+        onLinked={(updated) => {
+          onProfileUpdated?.(updated);
+        }}
+        onOpenAndroidCode={() => {
+          setIsLinkPhoneOpen(false);
+          onOpenAndroidCode();
+        }}
+      />
     </div>
   );
 };

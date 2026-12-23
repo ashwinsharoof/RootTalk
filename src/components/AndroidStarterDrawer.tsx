@@ -463,6 +463,106 @@ fun ChatScreen(
    - Validates aud matches ${projectId} / ${projectNumber}
    - Rejects test_number: true tokens unless allowTestMode === true`,
       },
+      {
+        id: 'contact-sync',
+        filename: 'ContactSyncHelper.kt',
+        label: 'Contact Sync',
+        code: `package com.roottalk.chat.contacts
+
+import android.content.Context
+import android.provider.ContactsContract
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
+
+/**
+ * Add to AndroidManifest.xml:
+ * <uses-permission android:name="android.permission.READ_CONTACTS" />
+ * Request Manifest.permission.READ_CONTACTS at runtime before calling syncPhoneContacts().
+ *
+ * Automatically reads saved phone numbers from the device phonebook, normalizes them to E.164,
+ * performs exact-match lookups against phoneDirectory/p_<digits>, and saves matching
+ * RootTalk users into users/<myUid>/contacts/<contactUid>.
+ */
+class ContactSyncHelper(
+    private val db: FirebaseFirestore,
+    private val defaultCountryCode: String = "+91"
+) {
+    fun normalizeToE164(raw: String): String? {
+        var cleaned = raw.trim().replace(Regex("[\\\\s\\\\-().]"), "")
+        if (cleaned.startsWith("00")) cleaned = "+" + cleaned.drop(2)
+        if (cleaned.startsWith("+")) {
+            val e164 = "+" + cleaned.drop(1).filter { it.isDigit() }
+            return e164.takeIf { it.matches(Regex("^\\\\+[1-9][0-9]{6,14}$")) }
+        }
+        val digits = cleaned.filter { it.isDigit() }
+        val cc = defaultCountryCode.filter { it.isDigit() }.ifEmpty { "91" }
+        val candidate = when {
+            digits.startsWith("0") && digits.length in 9..12 -> "+$cc" + digits.drop(1)
+            digits.length in 7..10 -> "+$cc$digits"
+            digits.length in 11..15 -> "+$digits"
+            else -> return null
+        }
+        return candidate.takeIf { it.matches(Regex("^\\\\+[1-9][0-9]{6,14}$")) }
+    }
+
+    suspend fun syncPhoneContacts(
+        context: Context,
+        myUid: String,
+        myPhoneE164: String?
+    ): Int {
+        val phoneToName = linkedMapOf<String, String>()
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (cursor.moveToNext()) {
+                val rawNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
+                val e164 = normalizeToE164(rawNum) ?: continue
+                if (e164 == myPhoneE164) continue
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else e164
+                phoneToName.putIfAbsent(e164, name.take(50))
+            }
+        }
+
+        var addedCount = 0
+        for ((e164, localName) in phoneToName.entries.take(100)) {
+            val phoneKey = "p_" + e164.filter { it.isDigit() }
+            val dirSnap = db.collection("phoneDirectory").document(phoneKey).get().await()
+            if (!dirSnap.exists()) continue
+
+            val contactUid = dirSnap.getString("uid") ?: continue
+            if (contactUid == myUid) continue
+            val uniqueId = dirSnap.getString("uniqueId")
+            val displayName = localName.ifBlank { dirSnap.getString("displayName") ?: "RootTalk User" }
+
+            val contactRef = db.collection("users").document(myUid)
+                .collection("contacts").document(contactUid)
+            if (!contactRef.get().await().exists()) {
+                val payload = hashMapOf<String, Any>(
+                    "contactUid" to contactUid,
+                    "phoneNumber" to e164,
+                    "nickname" to displayName.take(50),
+                    "addedAt" to FieldValue.serverTimestamp()
+                )
+                if (!uniqueId.isNullOrBlank()) payload["uniqueId"] = uniqueId
+                contactRef.set(payload).await()
+                addedCount++
+            }
+        }
+        return addedCount
+    }
+}`,
+      },
     ];
   }, []);
 

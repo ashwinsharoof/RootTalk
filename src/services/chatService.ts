@@ -163,7 +163,7 @@ export async function createUserProfileWithUniqueId(
 export async function updateDisplayName(
   profile: UserProfile,
   newName: string,
-): Promise<void> {
+): Promise<UserProfile> {
   const cleanName = newName.trim().slice(0, DISPLAY_NAME_MAX_LEN);
   if (!cleanName) {
     throw new Error('Display name cannot be empty.');
@@ -179,7 +179,26 @@ export async function updateDisplayName(
       displayName: cleanName,
       updatedAt: serverTimestamp(),
     });
+    if (profile.phoneNumber) {
+      const phoneKey = `p_${profile.phoneNumber.replace(/\D/g, '')}`;
+      const phoneDirRef = doc(db, 'phoneDirectory', phoneKey);
+      const phoneSnap = await getDoc(phoneDirRef);
+      if (phoneSnap.exists() && phoneSnap.data()?.uid === profile.uid) {
+        const phoneUpdates: Record<string, unknown> = {
+          displayName: cleanName,
+          updatedAt: serverTimestamp(),
+        };
+        if (isValidUniqueId(profile.uniqueId)) {
+          phoneUpdates.uniqueId = profile.uniqueId;
+        }
+        batch.update(phoneDirRef, phoneUpdates);
+      }
+    }
     await batch.commit();
+    return {
+      ...profile,
+      displayName: cleanName,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -209,6 +228,18 @@ export async function upgradeToFourDigitId(
         displayName: cleanName,
         updatedAt: serverTimestamp(),
       });
+      if (profile.phoneNumber) {
+        const phoneKey = `p_${profile.phoneNumber.replace(/\D/g, '')}`;
+        const phoneDirRef = doc(db, 'phoneDirectory', phoneKey);
+        const phoneSnap = await getDoc(phoneDirRef);
+        if (phoneSnap.exists() && phoneSnap.data()?.uid === profile.uid) {
+          batch.update(phoneDirRef, {
+            uniqueId: newId,
+            displayName: cleanName,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
       await batch.commit();
       return {
         ...profile,
@@ -262,7 +293,7 @@ export async function addSavedContact(
     throw new Error('You cannot add your own RootTalk ID as a contact.');
   }
   if (!entry.uniqueId && !entry.phoneNumber) {
-    throw new Error('Contact must have a valid RootTalk ID.');
+    throw new Error('Contact must have a valid RootTalk ID or phone number.');
   }
 
   const path = `users/${ownerUid}/contacts/${entry.uid}`;
@@ -275,6 +306,9 @@ export async function addSavedContact(
       const updates: Record<string, string> = { nickname };
       if (!existingData.uniqueId && entry.uniqueId) {
         updates.uniqueId = entry.uniqueId;
+      }
+      if (!existingData.phoneNumber && entry.phoneNumber) {
+        updates.phoneNumber = entry.phoneNumber;
       }
       await updateDoc(contactRef, updates);
       return {

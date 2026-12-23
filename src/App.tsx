@@ -59,11 +59,13 @@ function AppShell() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [myProfile, setMyProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
+  const [justRegistered, setJustRegistered] = useState<boolean>(false);
   const [isAndroidCodeOpen, setIsAndroidCodeOpen] = useState<boolean>(false);
 
   const loadProfile = useCallback(async (user: User | null) => {
     if (!user) {
       setMyProfile(null);
+      setJustRegistered(false);
       setProfileLoading(false);
       return;
     }
@@ -86,6 +88,7 @@ function AppShell() {
   }, [loadProfile]);
 
   const handleProfileCompleted = useCallback(async () => {
+    setJustRegistered(true);
     await loadProfile(auth.currentUser);
   }, [loadProfile]);
 
@@ -105,6 +108,8 @@ function AppShell() {
       {firebaseUser && myProfile ? (
         <AppShellWorkspace
           myProfile={myProfile}
+          justRegistered={justRegistered}
+          onConsumeJustRegistered={() => setJustRegistered(false)}
           onProfileUpdated={setMyProfile}
           onOpenAndroidCode={() => setIsAndroidCodeOpen(true)}
         />

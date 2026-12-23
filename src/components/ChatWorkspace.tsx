@@ -14,17 +14,22 @@ import {
   Check,
   Copy,
   ImagePlus,
+  Loader2,
   MessageSquare,
   Mic,
+  Pencil,
   Phone,
   Search,
   Send,
   Share2,
+  Smartphone,
   SmilePlus,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   Video,
+  X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
@@ -89,10 +94,20 @@ import {
   makeCanonicalChatId,
   MESSAGE_MAX_LEN,
 } from '../utils/userId';
+import {
+  matchAndSavePhoneContacts,
+  selectAndSyncDeviceContacts,
+} from '../services/phoneService';
+import {
+  formatPhoneDisplay,
+  parseVcfContacts,
+  supportsContactPickerApi,
+} from '../utils/phone';
 import { AddContactModal } from './AddContactModal';
 import { AvailabilityBadge } from './AvailabilityBadge';
 import { ChatAttachmentBar } from './ChatAttachmentBar';
 import { ChatMediaBubble, PhotoLightboxModal } from './ChatMediaBubble';
+import { EditProfileModal } from './EditProfileModal';
 import { EventRequestBubble } from './EventRequestBubble';
 import { LocationMapBubble } from './LocationMapBubble';
 import { LocationPickerModal } from './LocationPickerModal';
@@ -119,6 +134,7 @@ interface ChatWorkspaceProps {
   onTotalUnreadChange?: (count: number) => void;
   onMobileThreadOpenChange?: (isOpen: boolean) => void;
   onStartCall?: (peer: DirectChatPeer, callType: CallType) => void;
+  onOpenLinkPhone?: () => void;
 }
 
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
@@ -133,6 +149,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onTotalUnreadChange,
   onMobileThreadOpenChange,
   onStartCall,
+  onOpenLinkPhone,
 }) => {
   const [sidebarTab, setSidebarTab] = useState<'chats' | 'status' | 'contacts'>('chats');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -156,6 +173,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [copiedOwnId, setCopiedOwnId] = useState<boolean>(false);
   const [upgradingId, setUpgradingId] = useState<boolean>(false);
   const [upgradeIdError, setUpgradeIdError] = useState<string>('');
+  const [isEditProfileOpen, setIsEditProfileOpen] = useState<boolean>(false);
+  const [syncingPhoneContacts, setSyncingPhoneContacts] = useState<boolean>(false);
+  const [phoneSyncFeedback, setPhoneSyncFeedback] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+  const contactsVcfRef = useRef<HTMLInputElement | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
   const [isRecordingVideo, setIsRecordingVideo] = useState<boolean>(false);
   const [videoIsHolding, setVideoIsHolding] = useState<boolean>(false);
@@ -527,8 +551,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
   };
 
-  const getPeerSubtitle = (peer: { uniqueId?: string }) =>
-    peer.uniqueId || 'RootTalk User';
+  const getPeerSubtitle = (peer: { uniqueId?: string; phoneNumber?: string }) => {
+    if (peer.uniqueId && peer.phoneNumber) {
+      return `${peer.uniqueId} · ${formatPhoneDisplay(peer.phoneNumber)}`;
+    }
+    return peer.uniqueId || formatPhoneDisplay(peer.phoneNumber) || 'RootTalk User';
+  };
 
   const filteredChats = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -930,7 +958,83 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     await removeSavedContact(uid, contactUid);
   };
 
+  const handleSyncContactsFromDevice = async () => {
+    if (syncingPhoneContacts) return;
+    setPhoneSyncFeedback(null);
+    setSyncingPhoneContacts(true);
+    try {
+      const existingUids = new Set(contacts.map((c) => c.contactUid));
+      const result = await selectAndSyncDeviceContacts(myProfile, existingUids);
+      if (!result) return;
+      if (result.addedContacts.length > 0) {
+        setPhoneSyncFeedback({
+          kind: 'ok',
+          text: `Found and added ${result.addedContacts.length} contact${result.addedContacts.length === 1 ? '' : 's'} using RootTalk!`,
+        });
+      } else if (result.alreadySavedCount > 0) {
+        setPhoneSyncFeedback({
+          kind: 'ok',
+          text: `Checked ${result.scannedCount} number${result.scannedCount === 1 ? '' : 's'} — all ${result.alreadySavedCount} matched friend${result.alreadySavedCount === 1 ? '' : 's'} already saved.`,
+        });
+      } else {
+        setPhoneSyncFeedback({
+          kind: 'ok',
+          text: `Checked ${result.scannedCount} number${result.scannedCount === 1 ? '' : 's'} — no new RootTalk users found yet. Share your ID (${myProfile.uniqueId}).`,
+        });
+      }
+    } catch (err) {
+      setPhoneSyncFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Could not fetch phone contacts.',
+      });
+    } finally {
+      setSyncingPhoneContacts(false);
+    }
+  };
+
+  const handleImportContactsVcf = async (files: FileList | null) => {
+    if (!files || files.length === 0 || syncingPhoneContacts) return;
+    const file = files[0];
+    setPhoneSyncFeedback(null);
+    setSyncingPhoneContacts(true);
+    try {
+      const text = await file.text();
+      const entries = parseVcfContacts(text);
+      if (entries.length === 0) {
+        setPhoneSyncFeedback({
+          kind: 'error',
+          text: 'No phone numbers found in that .vcf file.',
+        });
+        return;
+      }
+      const existingUids = new Set(contacts.map((c) => c.contactUid));
+      const result = await matchAndSavePhoneContacts(myProfile, entries, existingUids);
+      if (result.addedContacts.length > 0) {
+        setPhoneSyncFeedback({
+          kind: 'ok',
+          text: `Found and added ${result.addedContacts.length} RootTalk contact${result.addedContacts.length === 1 ? '' : 's'} from ${file.name}!`,
+        });
+      } else {
+        setPhoneSyncFeedback({
+          kind: 'ok',
+          text: `Checked ${result.scannedCount} number${result.scannedCount === 1 ? '' : 's'} from ${file.name} — ${result.alreadySavedCount > 0 ? `${result.alreadySavedCount} already saved` : 'no matches found yet'}.`,
+        });
+      }
+    } catch {
+      setPhoneSyncFeedback({
+        kind: 'error',
+        text: 'Could not read the selected .vcf file.',
+      });
+    } finally {
+      setSyncingPhoneContacts(false);
+      if (contactsVcfRef.current) {
+        contactsVcfRef.current.value = '';
+      }
+    }
+  };
+
   const activePeerIsSaved = activePeer ? contactByUid.has(activePeer.uid) : true;
+  const hasContactPicker = supportsContactPickerApi();
 
   return (
     <div className="flex-1 flex min-h-0 min-w-0 bg-white">
@@ -970,14 +1074,48 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               }
             />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-[#0E1C21] truncate">
-                {myProfile.displayName}
+              <div className="flex items-center gap-1 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setIsEditProfileOpen(true)}
+                  className="text-xs font-semibold text-[#0E1C21] hover:text-[#C94626] truncate cursor-pointer transition-colors text-left"
+                  title="Edit profile name & phone"
+                >
+                  {myProfile.displayName}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsEditProfileOpen(true)}
+                  aria-label="Edit profile"
+                  title="Edit profile"
+                  className="w-5 h-5 rounded-full inline-flex items-center justify-center text-[#64747C] hover:text-[#C94626] hover:bg-white shrink-0 cursor-pointer transition-colors"
+                >
+                  <Pencil className="w-3 h-3" />
+                </button>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                 <span className="text-[11px] font-medium text-[#64747C]">ID</span>
                 <span className="font-mono tabular-nums text-xs font-semibold tracking-wider text-[#C94626] truncate">
                   {myProfile.uniqueId}
                 </span>
+                {myProfile.phoneNumber ? (
+                  <span
+                    title={`Linked phone: ${formatPhoneDisplay(myProfile.phoneNumber)}`}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1E7A50]"
+                  >
+                    <Phone className="w-3 h-3" />
+                  </span>
+                ) : (
+                  onOpenLinkPhone && (
+                    <button
+                      type="button"
+                      onClick={onOpenLinkPhone}
+                      className="text-[10px] font-semibold text-[#526068] hover:text-[#C94626] underline underline-offset-2 cursor-pointer whitespace-nowrap"
+                    >
+                      Add phone
+                    </button>
+                  )
+                )}
                 {isLegacyUniqueId(myProfile.uniqueId) && (
                   <button
                     type="button"
@@ -1212,30 +1350,114 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 );
               })
             )
-          ) : !contactsLoaded ? (
-            <div className="p-6 text-xs text-[#64747C]">
-              Loading contacts...
-            </div>
-          ) : filteredContacts.length === 0 ? (
-            <div className="p-6 text-center space-y-3">
-              <p className="text-sm text-[#526068] leading-relaxed">
-                {searchTerm
-                  ? 'No contacts match your search.'
-                  : 'Your contact list is empty. Add someone using their unique RootTalk ID.'}
-              </p>
-              {!searchTerm && (
-                <button
-                  type="button"
-                  onClick={() => onSetAddContactOpen(true)}
-                  className="min-h-[42px] px-5 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  Add First Contact
-                </button>
-              )}
-            </div>
           ) : (
-            filteredContacts.map((contact) => {
-              const isActive = activePeer?.uid === contact.contactUid;
+            <div className="space-y-2 pb-2">
+              <div className="mx-1 mt-1 rounded-2xl bg-[#F4F6F7] border border-[#E4E8EB] p-3 space-y-2">
+                <input
+                  ref={contactsVcfRef}
+                  type="file"
+                  accept=".vcf,text/vcard"
+                  className="hidden"
+                  onChange={(e) => void handleImportContactsVcf(e.target.files)}
+                />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#0E1C21] inline-flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-[#C94626]" />
+                      Find friends from phone
+                    </div>
+                    <p className="text-[11px] text-[#64747C] leading-snug mt-0.5">
+                      {hasContactPicker
+                        ? 'Fetch saved numbers from your phone to auto-add RootTalk users.'
+                        : 'On Android Chrome tap Sync; on desktop/iOS import a .vcf file or add by phone/ID.'}
+                    </p>
+                  </div>
+                </div>
+
+                {!myProfile.phoneNumber && onOpenLinkPhone && (
+                  <button
+                    type="button"
+                    onClick={onOpenLinkPhone}
+                    className="w-full min-h-[34px] px-3 rounded-xl bg-[#FDF1EE] border border-[#F3CBC1] text-[#B23B1E] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#F9E1DB] transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    Add your phone so friends can find you
+                  </button>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  {hasContactPicker && (
+                    <button
+                      type="button"
+                      disabled={syncingPhoneContacts}
+                      onClick={() => void handleSyncContactsFromDevice()}
+                      className="flex-1 min-h-[36px] px-3 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      {syncingPhoneContacts ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Phone className="w-3.5 h-3.5" />
+                      )}
+                      {syncingPhoneContacts ? 'Syncing...' : 'Sync Phone Contacts'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={syncingPhoneContacts}
+                    onClick={() => contactsVcfRef.current?.click()}
+                    className={`${hasContactPicker ? 'px-3' : 'flex-1 px-3'} min-h-[36px] rounded-full bg-white border border-[#E4E8EB] hover:border-[#C94626]/40 text-[#0E1C21] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors`}
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#C94626]" />
+                    {hasContactPicker ? '.vcf' : 'Import Contacts (.vcf)'}
+                  </button>
+                </div>
+
+                {phoneSyncFeedback && (
+                  <div
+                    role={phoneSyncFeedback.kind === 'error' ? 'alert' : 'status'}
+                    className={`rounded-xl px-2.5 py-2 text-[11px] flex items-start justify-between gap-2 ${
+                      phoneSyncFeedback.kind === 'error'
+                        ? 'bg-[#FDF1EE] border border-[#F3CBC1] text-[#B23B1E]'
+                        : 'bg-[#E8F4EF] border border-[#B8DEC9] text-[#1E7A50]'
+                    }`}
+                  >
+                    <span>{phoneSyncFeedback.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPhoneSyncFeedback(null)}
+                      aria-label="Dismiss sync notice"
+                      className="shrink-0 cursor-pointer hover:opacity-70"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!contactsLoaded ? (
+                <div className="p-6 text-xs text-[#64747C]">
+                  Loading contacts...
+                </div>
+              ) : filteredContacts.length === 0 ? (
+                <div className="p-5 text-center space-y-3">
+                  <p className="text-xs text-[#526068] leading-relaxed">
+                    {searchTerm
+                      ? 'No contacts match your search.'
+                      : 'Sync phone contacts above or add someone using their phone number or RootTalk ID.'}
+                  </p>
+                  {!searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => onSetAddContactOpen(true)}
+                      className="min-h-[40px] px-5 rounded-full bg-[#C94626] hover:bg-[#B23B1E] text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Add Contact
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredContacts.map((contact) => {
+                  const isActive = activePeer?.uid === contact.contactUid;
               const unread = isActive
                 ? 0
                 : (unreadByPeerUid.get(contact.contactUid) ?? 0);
@@ -1307,6 +1529,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </div>
               );
             })
+              )}
+            </div>
           )}
         </div>
       </aside>
@@ -1807,10 +2031,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       <AddContactModal
         isOpen={isAddContactOpen}
-        ownerUid={uid}
-        ownerUniqueId={myProfile.uniqueId}
+        myProfile={myProfile}
+        existingContactUids={new Set(contacts.map((c) => c.contactUid))}
         onClose={() => onSetAddContactOpen(false)}
         onContactAdded={handleSelectContact}
+      />
+
+      <EditProfileModal
+        isOpen={isEditProfileOpen}
+        profile={myProfile}
+        onClose={() => setIsEditProfileOpen(false)}
+        onProfileUpdated={(updated) => onProfileUpdated?.(updated)}
+        onOpenPhotos={() => setIsMyPhotosOpen(true)}
+        onOpenLinkPhone={() => onOpenLinkPhone?.()}
       />
 
       <PhotoLightboxModal
